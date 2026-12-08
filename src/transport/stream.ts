@@ -76,7 +76,7 @@ import { antigravityAccountKey, parseAntigravityCredentials } from "../credentia
 import { cloudCodeAssistError, isUnattributedAntigravity429 } from "../errors";
 import { isTierVariantWireId, type ModelTraits, modelTraits } from "../models/catalog";
 import { accountProfiles, routingFor, sharedProfiles } from "../models/wire-state";
-import { scrubDescriptions, scrubSystemBlock } from "../prompt-hygiene";
+import { scrubDescriptions, scrubMessages, scrubSystemBlock } from "../prompt-hygiene";
 import { extractGoogleValidationUrl, formatGoogleValidationRequiredMessage } from "../validation";
 import { normalizeSchemaForCCA, normalizeSchemaForGoogle } from "./schema/normalize";
 import { GoogleTextBlocks } from "./text-blocks";
@@ -171,6 +171,12 @@ function withoutUnsignedThinking(context: Context, model: Model<Api>, traits: Mo
 		return { ...message, content };
 	});
 	return changed ? { ...context, messages } : context;
+}
+
+/** The conversation with the fingerprint wording removed from its text (a request-only copy). */
+function withScrubbedHistory(context: Context): Context {
+	const messages = scrubMessages(context.messages);
+	return messages === context.messages ? context : { ...context, messages };
 }
 
 /**
@@ -1344,8 +1350,15 @@ function buildAntigravityRequestEnvelope(
 	const sessionId = state?.sessionId ?? deriveAntigravitySessionId(context);
 	const step = state?.stepIndex ?? contextSteps;
 	const requestId = `agent/${agentId}/${Date.now()}/${trajectoryId}/${step}`;
-	const traits = modelTraits(model.id);
-	const isClaude = traits.class === "anthropic";
+	// agy labels what the cascade has used so far, not just the serving model:
+	// every assistant turn in the conversation counts, plus the serving model.
+	// Assumption: `used_claude_conservative` carries the same value as
+	// `used_claude` (they are equal in every observed request).
+	const usedClasses = new Set([
+		modelTraits(model.id).class,
+		...context.messages.filter(message => message.role === "assistant").map(message => modelTraits(message.model).class),
+	]);
+	const usedClaude = String(usedClasses.has("anthropic"));
 	const labels: Record<string, string> = {};
 	labels.cascade_id = agentId;
 	if (state?.lastExecutionId) labels.last_execution_id = state.lastExecutionId;
@@ -1356,10 +1369,9 @@ function buildAntigravityRequestEnvelope(
 	labels.trajectory_id = trajectoryId;
 	const trajectorySource = getAntigravityTrajectorySource();
 	if (trajectorySource) labels.trajectory_source = trajectorySource;
-	const usageLabel = traits.usageLabel ?? String(isClaude);
-	labels.used_claude = usageLabel;
-	labels.used_claude_conservative = usageLabel;
-	labels.used_non_gemini_model = String(traits.class !== "gemini");
+	labels.used_claude = usedClaude;
+	labels.used_claude_conservative = usedClaude;
+	labels.used_non_gemini_model = String([...usedClasses].some(modelClass => modelClass !== "gemini"));
 	return { sessionId, requestId, labels, userPromptId: labels.request_id };
 }
 
@@ -1399,7 +1411,10 @@ export function buildRequest(
 	const systemPrompts = normalizeSystemPrompts(context.systemPrompt)
 		.map(scrubSystemBlock)
 		.filter(prompt => prompt.trim().length > 0);
-	const contents = convertMessages(googleWireModel(model, traits), withoutUnsignedThinking(context, model, traits));
+	const contents = convertMessages(
+		googleWireModel(model, traits),
+		withScrubbedHistory(withoutUnsignedThinking(context, model, traits)),
+	);
 	const generationConfig: CloudCodeAssistRequest["request"]["generationConfig"] = {};
 	if (options.temperature !== undefined) {
 		generationConfig.temperature = options.temperature;

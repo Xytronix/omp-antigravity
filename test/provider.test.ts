@@ -30,6 +30,8 @@ describe("prompt hygiene", () => {
 		"RFC 2119 applies to MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. `NEVER` and `AVOID` are aliases.",
 		"Normative modals: MUST, NEVER, SHOULD, MAY. The RFC 2119 word IS the instruction.",
 		"Use the words MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, and OPTIONAL as in RFC-2119.",
+		"Read xd://<tool> for full docs + JSON schema before first use.",
+		"read XD://bash for full docs + json schema before first use",
 	];
 	for (const variant of variants) {
 		it(`rewrites ${JSON.stringify(variant.slice(0, 40))}`, () => {
@@ -45,6 +47,9 @@ describe("prompt hygiene", () => {
 			"Requirement words: MUST/REQUIRED = mandatory; SHOULD/RECOMMENDED = default unless there is a reason; MAY/OPTIONAL = allowed. `NEVER` = `MUST NOT`.",
 		);
 		expect(scrubPromptText("The RFC 2119 word IS the instruction.")).toBe("The requirement word IS the instruction.");
+		expect(scrubPromptText("Tools: Read xd://<tool> for full docs + JSON schema before first use. Then act.")).toBe(
+			"Tools: Consult the tool documentation and JSON schema before first use. Then act.",
+		);
 	});
 
 	it("strips omp's identity sentence without adding another identity", async () => {
@@ -65,6 +70,38 @@ describe("prompt hygiene", () => {
 		const system = JSON.stringify(body.request.systemInstruction);
 		expect(system).not.toMatch(/You are /);
 		expect(system).not.toMatch(/antigravity|\bagy\b/i);
+	});
+
+	it("removes the fingerprint from tool output sent to Google without touching tool calls or the stored history", async () => {
+		const fingerprint = "RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.";
+		const messages = [
+			{ role: "user", content: "read the spec", timestamp: 1 },
+			{
+				role: "assistant",
+				api: "google-antigravity-ext",
+				provider: PROVIDER_ID,
+				model: "gemini-3.1-pro",
+				content: [{ type: "toolCall", id: "call-1", name: "read", arguments: { path: fingerprint } }],
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "toolUse",
+				timestamp: 2,
+			},
+			{ role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: `Intro\n${fingerprint}\nOutro` }], isError: false, timestamp: 3 },
+		] as never;
+		const stored = structuredClone(messages);
+		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		await streamSimpleAntigravity(
+			antigravityModel("gemini-3.1-pro"),
+			{ messages, tools: [{ name: "read", description: "Read", parameters: { type: "object", properties: {} } as never }] },
+			{ apiKey: apiKey(), fetch, reasoning: "low" as never },
+		).result();
+		const parts = (calls[0]!.body as Record<string, any>).request.contents.flatMap((content: { parts: unknown[] }) => content.parts);
+		const call = parts.find((part: { functionCall?: unknown }) => part.functionCall);
+		const response = parts.find((part: { functionResponse?: unknown }) => part.functionResponse);
+		expect(call.functionCall).toMatchObject({ name: "read", args: { path: fingerprint } });
+		expect(hasFingerprint(JSON.stringify(response))).toBe(false);
+		expect(JSON.stringify(response)).toContain("Outro");
+		expect(messages).toEqual(stored);
 	});
 
 	it("scrubs nested tool and parameter descriptions", () => {
@@ -145,6 +182,28 @@ describe("request shape", () => {
 		} finally {
 			delete process.env.PI_AI_ANTIGRAVITY_SUBCLIENT;
 		}
+	});
+
+	it("labels the conversation with every model it used, not only the serving one", async () => {
+		const claudeTurn = {
+			role: "assistant",
+			api: "google-antigravity-ext",
+			provider: PROVIDER_ID,
+			model: "claude-sonnet-4-6",
+			content: [{ type: "text", text: "Sure." }],
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "stop",
+			timestamp: 2,
+		};
+		const send = async (messages: unknown[]) => {
+			const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), { messages: messages as never }, { apiKey: apiKey(), fetch, reasoning: "low" as never }).result();
+			return (calls[0]!.body as Record<string, any>).request.labels;
+		};
+		const geminiOnly = await send([{ role: "user", content: "hi", timestamp: 1 }]);
+		expect([geminiOnly.used_claude, geminiOnly.used_claude_conservative, geminiOnly.used_non_gemini_model]).toEqual(["false", "false", "false"]);
+		const afterClaude = await send([{ role: "user", content: "hi", timestamp: 1 }, claudeTurn, { role: "user", content: "and now?", timestamp: 3 }]);
+		expect([afterClaude.used_claude, afterClaude.used_claude_conservative, afterClaude.used_non_gemini_model]).toEqual(["true", "true", "true"]);
 	});
 
 	it("routes an effort tier to its SKU and sends the SKU's own thinking", async () => {

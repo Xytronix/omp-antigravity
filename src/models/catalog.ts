@@ -107,7 +107,6 @@ export interface ModelTraits {
 	claudeThinkingBetaHeader: boolean;
 	dropUnsignedThinking: boolean;
 	flashStreamLeakWorkaround: boolean;
-	usageLabel?: string;
 	maxImageDimension?: number;
 	maxImagePayloadBytes?: number;
 	streamFirstEventTimeoutMs?: number;
@@ -140,7 +139,6 @@ export function modelTraits(modelId: string): ModelTraits {
 		claudeThinkingBetaHeader: isClaude && revisionBelow(identity.revision, "5"),
 		dropUnsignedThinking: isClaude,
 		flashStreamLeakWorkaround: flash,
-		usageLabel: isClaude ? "true" : undefined,
 		maxImageDimension: isClaude ? 8000 : undefined,
 		maxImagePayloadBytes: isClaude ? 5_242_880 : undefined,
 		streamFirstEventTimeoutMs: flash ? 60_000 : undefined,

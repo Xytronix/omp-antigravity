@@ -36,6 +36,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 
 - When Google refuses a request with a bare 429 that names no quota, the extension stops: no retry, no switch to another account, and a 30-minute pause for every omp process on the machine.
 - Requests carry no omp identity line and no wording known to trigger those refusals.
+- That wording is also removed from conversation text sent to Google (your messages, tool output, earlier replies); your saved session is not changed.
 
 ## Configuration
 
