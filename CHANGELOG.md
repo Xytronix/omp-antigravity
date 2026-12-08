@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- A system prompt over 30,000 characters, which Google refuses with the same bare 429, now has its project context (context files, workspace tree, skills list) sent at the start of the first user message instead; `OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT` changes the limit and `0` turns this off. Saved sessions are unchanged.
+
 ## 0.1.2
 
 - The model labels on each request now report every model used earlier in the conversation, as Google's agy CLI does, not only the current one.

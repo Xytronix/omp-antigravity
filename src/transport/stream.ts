@@ -77,6 +77,7 @@ import { cloudCodeAssistError, isUnattributedAntigravity429 } from "../errors";
 import { isTierVariantWireId, type ModelTraits, modelTraits } from "../models/catalog";
 import { accountProfiles, routingFor, sharedProfiles } from "../models/wire-state";
 import { scrubDescriptions, scrubMessages, scrubSystemBlock } from "../prompt-hygiene";
+import { moveOversizedSystemContext, reportSystemContextMove } from "../system-context";
 import { extractGoogleValidationUrl, formatGoogleValidationRequiredMessage } from "../validation";
 import { normalizeSchemaForCCA, normalizeSchemaForGoogle } from "./schema/normalize";
 import { GoogleTextBlocks } from "./text-blocks";
@@ -1408,13 +1409,20 @@ export function buildRequest(
 	const traits = modelTraits(model.id);
 	// Prompt hygiene: neither the fingerprinted requirement-keyword citation nor
 	// omp's identity sentence leaves the machine.
-	const systemPrompts = normalizeSystemPrompts(context.systemPrompt)
+	let systemPrompts = normalizeSystemPrompts(context.systemPrompt)
 		.map(scrubSystemBlock)
 		.filter(prompt => prompt.trim().length > 0);
-	const contents = convertMessages(
+	let contents = convertMessages(
 		googleWireModel(model, traits),
 		withScrubbedHistory(withoutUnsignedThinking(context, model, traits)),
 	);
+	// An oversized system instruction draws the bare 429 too: its context
+	// sections go to the first user turn instead.
+	const contextMove = moveOversizedSystemContext(systemPrompts, contents);
+	if (contextMove) {
+		systemPrompts = contextMove.systemBlocks;
+		contents = contextMove.contents;
+	}
 	const generationConfig: CloudCodeAssistRequest["request"]["generationConfig"] = {};
 	if (options.temperature !== undefined) {
 		generationConfig.temperature = options.temperature;
@@ -1561,6 +1569,7 @@ export function buildRequest(
 		request.generationConfig = generationConfig;
 	}
 	request.sessionId = envelope.sessionId;
+	if (contextMove) reportSystemContextMove(options.sessionId ?? envelope.sessionId, contextMove);
 	const enabledCreditTypes = getAntigravityEnabledCreditTypes(userTier);
 	// Field by field against the captured agy 1.5.26 envelope: `project`,
 	// `requestId`, `request` (labels incl. `trajectory_source`, sessionId,

@@ -37,6 +37,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 - When Google refuses a request with a bare 429 that names no quota, the extension stops: no retry, no switch to another account, and a 30-minute pause for every omp process on the machine.
 - Requests carry no omp identity line and no wording known to trigger those refusals.
 - That wording is also removed from conversation text sent to Google (your messages, tool output, earlier replies); your saved session is not changed.
+- Google also refuses very large system prompts, so past 30,000 characters the project context (context files, workspace tree, skills list) is sent at the start of the first message instead; your saved session is not changed.
 
 ## Configuration
 
@@ -44,6 +45,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 | --- | --- |
 | `OMP_ANTIGRAVITY_COOLDOWN_MINUTES` | Pause after a refused request (default 30, `0` turns the pause off) |
 | `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files |
+| `OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT` | System prompt size in characters above which project context moves to the first message (default 30000, `0` turns the move off) |
 | `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version |
 | `ANTIGRAVITY_PROJECT_ID` | Use a specific Google Cloud project |
 

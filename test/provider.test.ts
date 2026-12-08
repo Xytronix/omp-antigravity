@@ -6,6 +6,7 @@ import { buildDiscoveredRoster, fetchAntigravityModels, parseAntigravityDiscover
 import { missingHostExports } from "../src/host-compat";
 import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded } from "../src/oauth";
 import { FINGERPRINT_PATTERNS, scrubDescriptions, scrubPromptText, scrubSystemBlock } from "../src/prompt-hygiene";
+import { moveOversizedSystemContext } from "../src/system-context";
 import { streamSimpleAntigravity } from "../src/transport/stream-simple";
 import { fetchAntigravityUsage } from "../src/usage";
 import { antigravityModel, apiKey, clearCooldown, context, OK_CHUNK, recordingFetch, sseResponse, useTempStateDir } from "./helpers";
@@ -229,6 +230,89 @@ describe("request shape", () => {
 		expect(body.request.toolConfig.functionCallingConfig).toEqual({ mode: "ANY", allowedFunctionNames: ["read"] });
 		expect(body.request.contents.at(-1).parts[0].text).toContain("TOOL-ONLY TURN");
 		expect(body.model).toBe("gemini-3.1-pro-low");
+	});
+});
+
+describe("oversized system instruction", () => {
+	// The shape omp 19.4.9 sends: the core template (with the skills list),
+	// eval tool guidance, then the project block.
+	const core = `# Engineering\nCore rules.\n${"x".repeat(20_000)}\n\nMatching skill → MUST read skill://<name> first.\n<skills>\n- demo: Demo skill.\n</skills>\n\n# Tool Inventory\nread, bash`;
+	const toolGuidance = "When committing, use the eval `commit` namespace.";
+	const projectContext = `<project-context>\n<workstation>\n- Host: test\n</workstation>\n\n<repo-rules>\n<file path="AGENTS.md">\n${"y".repeat(15_000)}\n</file>\n</repo-rules>\n</project-context>`;
+	const critical = "<critical>\n- Each response MUST advance the task.\n</critical>";
+	const projectBlock = `${projectContext}\n\n${critical}`;
+	const systemPrompt = [core, toolGuidance, projectBlock];
+	const reply = {
+		role: "assistant",
+		api: "google-antigravity-ext",
+		provider: PROVIDER_ID,
+		model: "gemini-3.1-pro",
+		content: [{ type: "text", text: "Hello." }],
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "stop",
+		timestamp: 2,
+	};
+	const send = async (system: string[], messages: unknown[]) => {
+		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		await streamSimpleAntigravity(
+			antigravityModel("gemini-3.1-pro"),
+			{ systemPrompt: system, messages: messages as never },
+			{ apiKey: apiKey(), fetch, reasoning: "low" as never },
+		).result();
+		const request = (calls[0]!.body as Record<string, any>).request;
+		return {
+			system: request.systemInstruction.parts.map((part: { text: string }) => part.text) as string[],
+			contents: request.contents as { role: string; parts: { text?: string }[] }[],
+		};
+	};
+
+	it("moves the project context to the start of the first user turn, the same way on every request", async () => {
+		const messages = [{ role: "user", content: "hi", timestamp: 1 }];
+		const stored = structuredClone(messages);
+		const first = await send(systemPrompt, messages);
+		expect(first.system.join("").length).toBeLessThanOrEqual(30_000);
+		expect(first.system).toEqual([core, toolGuidance, critical]);
+		expect(first.contents[0]!.parts).toEqual([{ text: projectContext }, { text: "hi" }]);
+		expect(JSON.stringify(first.contents).split("<project-context>").length - 1).toBe(1);
+		expect(messages).toEqual(stored);
+		const second = await send(systemPrompt, [...messages, reply, { role: "user", content: "and now?", timestamp: 3 }]);
+		expect(second.system).toEqual(first.system);
+		expect(second.contents[0]).toEqual(first.contents[0]!);
+		expect(JSON.stringify(second.contents).split("<project-context>").length - 1).toBe(1);
+	});
+
+	it("leaves a system instruction within the limit, or with the limit off, as it is", async () => {
+		const small = [core, toolGuidance, `<project-context>\n- Host: test\n</project-context>`];
+		const within = await send(small, [{ role: "user", content: "hi", timestamp: 1 }]);
+		expect(within.system).toEqual(small);
+		expect(within.contents[0]!.parts).toEqual([{ text: "hi" }]);
+		process.env.OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT = "0";
+		try {
+			const off = await send(systemPrompt, [{ role: "user", content: "hi", timestamp: 1 }]);
+			expect(off.system).toEqual(systemPrompt);
+			expect(off.contents[0]!.parts).toEqual([{ text: "hi" }]);
+		} finally {
+			delete process.env.OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT;
+		}
+	});
+
+	it("moves appended blocks and the skills list only as far as needed, and nothing when that cannot fit", () => {
+		const contents = [{ role: "user", parts: [{ text: "hi" }] }];
+		const appended = "z".repeat(1_000);
+		const blocks = [core, toolGuidance, projectBlock, appended];
+		// Moving the project context and the appended block leaves the core plus
+		// the critical block: one character over this limit.
+		const tight = moveOversizedSystemContext(blocks, contents, core.length + toolGuidance.length + critical.length - 1);
+		expect(tight?.systemBlocks.join("\n")).not.toContain("<skills>");
+		expect(tight?.systemBlocks.join("\n")).toContain("# Tool Inventory");
+		expect(tight?.contents[0]!.parts![0]!.text).toBe(
+			`<skills>\n- demo: Demo skill.\n</skills>\n\n${projectContext}\n\n<system-context>\n${appended}\n</system-context>`,
+		);
+		const loose = moveOversizedSystemContext(blocks, contents, 30_000);
+		expect(loose?.systemBlocks).toEqual([core, toolGuidance, critical]);
+		expect(moveOversizedSystemContext(blocks, contents, 1_000)).toBeUndefined();
+		const already = [{ role: "user", parts: [{ text: projectContext }, { text: "hi" }] }];
+		expect(moveOversizedSystemContext([core, toolGuidance, projectBlock], already, 30_000)?.contents).toEqual(already);
 	});
 });
 

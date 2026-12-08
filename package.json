@@ -1,6 +1,6 @@
 {
 	"name": "omp-antigravity",
-	"version": "0.1.2",
+	"version": "0.1.3",
 	"private": true,
 	"type": "module",
 	"description": "EXPERIMENTAL, likely to get the Google account banned: Google Antigravity (Cloud Code Assist) OAuth provider for omp. Supported instead: omp's built-in antigravity-cli provider (official agy CLI over ACP), or google / google-vertex API keys.",
