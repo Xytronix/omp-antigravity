@@ -1,0 +1,15 @@
+{
+	"name": "omp-antigravity",
+	"owner": { "name": "Xytronix" },
+	"metadata": {
+		"description": "EXPERIMENTAL, likely to get the Google account banned: Google Antigravity (Cloud Code Assist) OAuth provider for omp"
+	},
+	"plugins": [
+		{
+			"name": "omp-antigravity",
+			"description": "EXPERIMENTAL, ban risk: google-antigravity provider (OAuth login, chat, discovery, usage, image generation)",
+			"version": "0.1.1",
+			"source": "./"
+		}
+	]
+}

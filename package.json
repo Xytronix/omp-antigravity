@@ -1,0 +1,45 @@
+{
+	"name": "omp-antigravity",
+	"version": "0.1.1",
+	"private": true,
+	"type": "module",
+	"description": "EXPERIMENTAL, likely to get the Google account banned: Google Antigravity (Cloud Code Assist) OAuth provider for omp. Supported instead: omp's built-in antigravity-cli provider (official agy CLI over ACP), or google / google-vertex API keys.",
+	"keywords": [
+		"omp",
+		"omp-extension",
+		"experimental",
+		"ban-risk",
+		"google-antigravity"
+	],
+	"license": "MIT",
+	"homepage": "https://github.com/Xytronix/omp-antigravity",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Xytronix/omp-antigravity.git"
+	},
+	"omp": {
+		"extensions": [
+			"./src/index.ts"
+		]
+	},
+	"scripts": {
+		"check": "tsc --noEmit -p tsconfig.json",
+		"test": "bun test"
+	},
+	"peerDependencies": {
+		"@oh-my-pi/omptype": ">=19.4.9",
+		"@oh-my-pi/pi-ai": ">=19.4.9",
+		"@oh-my-pi/pi-catalog": ">=19.4.9",
+		"@oh-my-pi/pi-coding-agent": ">=19.4.9",
+		"@oh-my-pi/pi-utils": ">=19.4.9"
+	},
+	"devDependencies": {
+		"@oh-my-pi/omptype": "19.4.9",
+		"@oh-my-pi/pi-ai": "19.4.9",
+		"@oh-my-pi/pi-catalog": "19.4.9",
+		"@oh-my-pi/pi-coding-agent": "19.4.9",
+		"@oh-my-pi/pi-utils": "19.4.9",
+		"@types/bun": "^1.4.5",
+		"typescript": "^7.0.2"
+	}
+}

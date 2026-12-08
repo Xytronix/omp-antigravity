@@ -1,0 +1,345 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
+import { PROVIDER_ID } from "../src/constants";
+import { ProviderCooldowns } from "../src/cooldown";
+import { parseAntigravityCredentials } from "../src/credentials";
+import { buildDiscoveredRoster, fetchAntigravityModels, parseAntigravityDiscoveryResponse } from "../src/models/discovery";
+import { missingHostExports } from "../src/host-compat";
+import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded } from "../src/oauth";
+import { FINGERPRINT_PATTERNS, scrubDescriptions, scrubPromptText, scrubSystemBlock } from "../src/prompt-hygiene";
+import { streamSimpleAntigravity } from "../src/transport/stream-simple";
+import { fetchAntigravityUsage } from "../src/usage";
+import { antigravityModel, apiKey, clearCooldown, context, OK_CHUNK, recordingFetch, sseResponse, useTempStateDir } from "./helpers";
+
+let stateDir = "";
+beforeAll(() => {
+	stateDir = useTempStateDir();
+});
+afterEach(() => {
+	clearCooldown(stateDir);
+	vi.restoreAllMocks();
+	delete process.env.OMP_ANTIGRAVITY_COOLDOWN_MINUTES;
+});
+
+const hasFingerprint = (text: string) => FINGERPRINT_PATTERNS.some(pattern => pattern.test(text));
+
+describe("prompt hygiene", () => {
+	const variants = [
+		"RFC 2119: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.",
+		"rfc 2119: must, required, should, recommended, may, optional.",
+		"RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. `NEVER` = `MUST NOT`.",
+		"RFC 2119 applies to MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. `NEVER` and `AVOID` are aliases.",
+		"Normative modals: MUST, NEVER, SHOULD, MAY. The RFC 2119 word IS the instruction.",
+		"Use the words MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, and OPTIONAL as in RFC-2119.",
+	];
+	for (const variant of variants) {
+		it(`rewrites ${JSON.stringify(variant.slice(0, 40))}`, () => {
+			const scrubbed = scrubPromptText(`Intro.\n${variant}\nOutro.`);
+			expect(hasFingerprint(scrubbed)).toBe(false);
+			expect(scrubbed.startsWith("Intro.\n")).toBe(true);
+			expect(scrubbed.endsWith("\nOutro.")).toBe(true);
+		});
+	}
+
+	it("uses the neutral wording for the cited keyword line and the compression prompt", () => {
+		expect(scrubPromptText("RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL. `NEVER` = `MUST NOT`.")).toBe(
+			"Requirement words: MUST/REQUIRED = mandatory; SHOULD/RECOMMENDED = default unless there is a reason; MAY/OPTIONAL = allowed. `NEVER` = `MUST NOT`.",
+		);
+		expect(scrubPromptText("The RFC 2119 word IS the instruction.")).toBe("The requirement word IS the instruction.");
+	});
+
+	it("strips omp's identity sentence without adding another identity", async () => {
+		const prompt = "You are omp's trusted coding assistant.\n\n# Engineering\nUse `omp://` URLs and `omp login`.";
+		expect(scrubSystemBlock(prompt)).toBe("# Engineering\nUse `omp://` URLs and `omp login`.");
+		expect(scrubSystemBlock("Intro. You are omp commit workflow's conventional commit expert. Outro.")).toBe("Intro.  Outro.");
+		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		await streamSimpleAntigravity(
+			antigravityModel("gemini-3.1-pro"),
+			{ systemPrompt: [prompt, "Project rules: keep tests green."], messages: context.messages },
+			{ apiKey: apiKey(), fetch, reasoning: "low" as never },
+		).result();
+		const body = calls[0]!.body as Record<string, any>;
+		expect(body.request.systemInstruction.parts.map((part: { text: string }) => part.text)).toEqual([
+			"# Engineering\nUse `omp://` URLs and `omp login`.",
+			"Project rules: keep tests green.",
+		]);
+		const system = JSON.stringify(body.request.systemInstruction);
+		expect(system).not.toMatch(/You are /);
+		expect(system).not.toMatch(/antigravity|\bagy\b/i);
+	});
+
+	it("scrubs nested tool and parameter descriptions", () => {
+		const tool = { description: "RFC 2119: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.", parameters: { properties: { a: { description: "per RFC 2119" } } } };
+		expect(hasFingerprint(JSON.stringify(scrubDescriptions(tool)))).toBe(false);
+	});
+
+	it("sends no fingerprint in the system instruction or tool declarations", async () => {
+		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		await streamSimpleAntigravity(
+			antigravityModel("claude-sonnet-4-6"),
+			{
+				systemPrompt: ["You are helpful.\nRFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL."],
+				messages: context.messages,
+				tools: [{ name: "read", description: "RFC 2119 applies to MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.", parameters: { type: "object", properties: {} } as never }],
+			},
+			{ apiKey: apiKey(), fetch },
+		).result();
+		expect(hasFingerprint(JSON.stringify(calls[0]?.body))).toBe(false);
+	});
+});
+
+describe("request shape", () => {
+	it("builds the Antigravity envelope, headers, and Claude tool mode", async () => {
+		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		const result = await streamSimpleAntigravity(
+			antigravityModel("claude-sonnet-4-6"),
+			{ ...context, tools: [{ name: "read", description: "Read a file", parameters: { type: "object", properties: { path: { type: "string" } } } as never }] },
+			{ apiKey: apiKey(), fetch, sessionId: "session-1", providerSessionState: new Map() },
+		).result();
+		expect(result.stopReason).toBe("stop");
+		const call = calls[0]!;
+		const body = call.body as Record<string, any>;
+		expect(call.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse");
+		// The captured agy 1.5.26 header set, plus the Claude 4.x thinking beta.
+		expect([...call.headers.keys()].sort()).toEqual(["accept-encoding", "anthropic-beta", "authorization", "content-type", "user-agent"]);
+		expect(call.headers.get("user-agent")).toMatch(
+			/^antigravity\/cli\/1\.5\.26 \(aidev_client; os_type=\w+; arch=\w+; cl=1038183979; auth_method=consumer\)$/,
+		);
+		expect(call.headers.get("accept-encoding")).toBe("gzip");
+		expect(Object.keys(body).sort()).toEqual(["model", "project", "request", "requestId", "userAgent"]);
+		expect(body.userAgent).toBe("antigravity");
+		expect(body.request.labels.trajectory_source).toBe("CORTEX_TRAJECTORY_SOURCE_CLI");
+		expect(body.project).toBe("project-0");
+		expect(body.model).toBe("claude-sonnet-4-6");
+		expect(body.requestId).toMatch(/^agent\/[0-9a-f-]{36}\/\d+\/[0-9a-f-]{36}\/1$/);
+		expect(body.request.sessionId).toMatch(/^-\d+$/);
+		expect(Object.keys(body.request.labels)).toEqual([
+			"cascade_id",
+			"last_step_index",
+			"request_id",
+			"root_cascade_id",
+			"trajectory_id",
+			"trajectory_source",
+			"used_claude",
+			"used_claude_conservative",
+			"used_non_gemini_model",
+		]);
+		expect(body.request.labels.used_claude).toBe("true");
+		expect(body.request.toolConfig).toEqual({ functionCallingConfig: { mode: "VALIDATED" } });
+		expect(body.request.tools[0].functionDeclarations[0].parameters).toBeDefined();
+		expect(body.request.systemInstruction).toBeUndefined();
+	});
+
+	it("keeps the hub identity behind PI_AI_ANTIGRAVITY_SUBCLIENT=hub", async () => {
+		process.env.PI_AI_ANTIGRAVITY_SUBCLIENT = "hub";
+		try {
+			const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), context, { apiKey: apiKey(), fetch, reasoning: "low" as never }).result();
+			const call = calls[0]!;
+			const body = call.body as Record<string, any>;
+			expect(call.headers.get("user-agent")).toMatch(/^antigravity\/hub\/1\.5\.26 \(aidev_client; os_type=\w+; arch=\w+; cl=1038497264\)$/);
+			expect(call.headers.get("x-cloudaicompanion-trace-id")).toMatch(/^[0-9a-f]{32}$/);
+			expect(call.headers.get("x-aicode-request-id")).toBe(body.requestId);
+			expect(body.userAgent).toBe(call.headers.get("user-agent"));
+			expect(body.userPromptId).toBe(body.request.labels.request_id);
+			expect(body.request.labels.trajectory_source).toBeUndefined();
+		} finally {
+			delete process.env.PI_AI_ANTIGRAVITY_SUBCLIENT;
+		}
+	});
+
+	it("routes an effort tier to its SKU and sends the SKU's own thinking", async () => {
+		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		await streamSimpleAntigravity(antigravityModel("claude-opus-5-5"), context, { apiKey: apiKey(), fetch, reasoning: "high" as never }).result();
+		const body = calls[0]!.body as Record<string, any>;
+		expect(body.model).toBe("claude-opus-5-5-high");
+		expect(body.request.labels.model_enum).toBe("MODEL_PLACEHOLDER_M402");
+		expect(body.request.generationConfig.maxOutputTokens).toBe(128000);
+		expect(body.request.generationConfig.thinkingConfig).toEqual({ includeThoughts: true, thinkingLevel: "HIGH" });
+	});
+
+	it("restates a forced tool choice for Gemini, whose route drops toolConfig", async () => {
+		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		await streamSimpleAntigravity(
+			antigravityModel("gemini-3.1-pro"),
+			{ ...context, tools: [{ name: "read", description: "Read", parameters: { type: "object", properties: {} } as never }] },
+			{ apiKey: apiKey(), fetch, toolChoice: { type: "tool", name: "read" }, reasoning: "low" as never },
+		).result();
+		const body = calls[0]!.body as Record<string, any>;
+		// Exactly the header set of the captured agy 1.5.26 consumer request.
+		expect([...calls[0]!.headers.keys()].sort()).toEqual(["accept-encoding", "authorization", "content-type", "user-agent"]);
+		expect(body.request.toolConfig.functionCallingConfig).toEqual({ mode: "ANY", allowedFunctionNames: ["read"] });
+		expect(body.request.contents.at(-1).parts[0].text).toContain("TOOL-ONLY TURN");
+		expect(body.model).toBe("gemini-3.1-pro-low");
+	});
+});
+
+describe("cooldown latch", () => {
+	it("is shared between instances through the state file, extends to the later deadline, and expires", () => {
+		const start = Date.now();
+		const now = vi.spyOn(Date, "now").mockReturnValue(start);
+		const a = new ProviderCooldowns({ cooldownMs: 60_000 });
+		const b = new ProviderCooldowns({ cooldownMs: 60_000 });
+		a.trip(PROVIDER_ID, "first refusal");
+		expect(b.isCooling(PROVIDER_ID)).toBe(true);
+		now.mockReturnValue(start + 30_000);
+		b.trip(PROVIDER_ID, "second refusal");
+		expect(a.until(PROVIDER_ID)).toBe(start + 90_000);
+		expect(() => a.assertReady(PROVIDER_ID)).toThrow("second refusal");
+		now.mockReturnValue(start + 90_001);
+		expect(a.isCooling(PROVIDER_ID)).toBe(false);
+		expect(b.isCooling(PROVIDER_ID)).toBe(false);
+	});
+
+	it("follows OMP_ANTIGRAVITY_COOLDOWN_MINUTES, and 0 turns the latch off", () => {
+		process.env.OMP_ANTIGRAVITY_COOLDOWN_MINUTES = "0";
+		const latch = new ProviderCooldowns();
+		expect(latch.trip(PROVIDER_ID, "refusal")).toBeUndefined();
+		expect(latch.isCooling(PROVIDER_ID)).toBe(false);
+		process.env.OMP_ANTIGRAVITY_COOLDOWN_MINUTES = "5";
+		const until = latch.trip(PROVIDER_ID, "refusal")!;
+		expect(until - Date.now()).toBeGreaterThan(4 * 60_000);
+		expect(until - Date.now()).toBeLessThanOrEqual(5 * 60_000);
+	});
+});
+
+describe("oauth", () => {
+	it("refreshes with the stored refresh token and keeps project, tier, and identity", async () => {
+		const { fetch, calls } = recordingFetch(() => Response.json({ access_token: "new-access", expires_in: 3600 }));
+		const refreshed = await refreshAntigravityToken(
+			{ access: "old", refresh: "refresh-1", expires: 0, projectId: "proj", email: "a@example.test", userTier: "standard-tier" } as never,
+			undefined,
+			fetch,
+		);
+		expect(calls[0]?.url).toBe("https://oauth2.googleapis.com/token");
+		const form = new URLSearchParams(String(calls[0]?.body));
+		expect(form.get("grant_type")).toBe("refresh_token");
+		expect(form.get("refresh_token")).toBe("refresh-1");
+		expect(refreshed).toMatchObject({ access: "new-access", refresh: "refresh-1", projectId: "proj", userTier: "standard-tier", email: "a@example.test" });
+		expect(refreshed.expires).toBeGreaterThan(Date.now() + 3_000_000);
+		expect(refreshed.expires).toBeLessThan(Date.now() + 3_600_000);
+	});
+
+	it("refreshes only on use: never for a usage probe or a sweep of a still-valid token, always for auth recovery", () => {
+		const now = 1_000_000;
+		const credentials = (msLeft: number) => ({ access: "a", refresh: "r", expires: now + msLeft });
+		expect(refreshNotNeeded(credentials(5 * 60_000), undefined, now)).toBe(true);
+		expect(refreshNotNeeded(credentials(30_000), undefined, now)).toBe(false);
+		expect(refreshNotNeeded(credentials(-1), "usage-probe", now)).toBe(true);
+		expect(refreshNotNeeded(credentials(5 * 60_000), "auth-recovery", now)).toBe(false);
+	});
+
+	it("reports the token endpoint's refusal code", async () => {
+		const { fetch } = recordingFetch(() => Response.json({ error: "invalid_grant" }, { status: 400 }));
+		await expect(
+			refreshAntigravityToken({ access: "a", refresh: "r", expires: 0, projectId: "p" }, undefined, fetch),
+		).rejects.toMatchObject({ code: "invalid_grant", status: 400 });
+	});
+
+	it("onboards an account without a tier and returns its project and tier", async () => {
+		const responses = [
+			Response.json({ allowedTiers: [{ id: "free-tier" }] }),
+			Response.json({ name: "operations/1", done: false }),
+			Response.json({ name: "operations/1", done: true, response: { "@type": "x", cloudaicompanionProject: "proj-9" } }),
+			Response.json({ currentTier: { id: "free-tier" }, cloudaicompanionProject: "proj-9" }),
+			Response.json({ currentTier: { id: "free-tier" }, cloudaicompanionProject: "proj-9" }),
+		];
+		const { fetch, calls } = recordingFetch(index => responses[index]!);
+		await expect(discoverProject("token", { fetch })).resolves.toEqual({ projectId: "proj-9", userTier: "free-tier" });
+		expect(calls.map(call => new URL(call.url).pathname)).toEqual([
+			"/v1internal:loadCodeAssist",
+			"/v1internal:onboardUser",
+			"/v1internal/operations/1",
+			"/v1internal:loadCodeAssist",
+			"/v1internal:loadCodeAssist",
+		]);
+		expect(calls[0]?.body).toEqual({ metadata: { ideType: "ANTIGRAVITY" } });
+		// Control-plane calls carry the same CLI header set as generate requests.
+		expect([...calls[0]!.headers.keys()].sort()).toEqual(["accept-encoding", "authorization", "content-type", "user-agent"]);
+		expect(calls[0]!.headers.get("user-agent")).toContain("auth_method=consumer");
+	});
+
+	it("encodes the structured API key, which the transport parses back", () => {
+		const key = antigravityApiKey({ access: "tok", refresh: "r", expires: 123, projectId: "p", email: "e@x", accountId: "acc", userTier: "t" } as never);
+		expect(parseAntigravityCredentials(key)).toEqual({ accessToken: "tok", projectId: "p", userTier: "t", refreshToken: "r", expiresAt: 123_000, email: "e@x", accountId: "acc" });
+	});
+});
+
+describe("discovery", () => {
+	const payload = parseAntigravityDiscoveryResponse({
+		models: {
+			"claude-opus-5-5-low": { displayName: "Claude Opus 5.5", model: "MODEL_PLACEHOLDER_M400", maxOutputTokens: 128000, thinkingLevel: 1, supportsThinking: true, supportsImages: true, maxTokens: 1000000 },
+			"claude-opus-5-5-high": { displayName: "Claude Opus 5.5", model: "MODEL_PLACEHOLDER_M402", maxOutputTokens: 128000, thinkingLevel: 3, supportsThinking: true, supportsImages: true, maxTokens: 1000000 },
+			"gemini-3.1-flash-lite": { displayName: "Gemini 3.1 Flash Lite" },
+			"gemini-3-pro-image": { displayName: "Gemini 3 Pro Image" },
+			"gemini-4-argon-disabled": { disabled: true },
+			chat_20706: { displayName: "internal" },
+			"gemini-3-flash": {},
+		},
+		imageGenerationModelIds: ["gemini-3-pro-image"],
+	})!;
+
+	it("collapses tier SKUs, fills unknown capabilities from the bundled row, and drops dead rows", () => {
+		const roster = buildDiscoveredRoster(payload, "https://daily-cloudcode-pa.googleapis.com");
+		const ids = roster.models.map(model => model.id).sort();
+		expect(ids).toEqual(["claude-opus-5-5", "gemini-3-pro-image", "gemini-3.1-flash-lite"]);
+		expect(roster.routing["claude-opus-5-5"]?.effortRouting).toMatchObject({ low: "claude-opus-5-5-low", high: "claude-opus-5-5-high" });
+		expect(roster.profiles["claude-opus-5-5-high"]).toEqual({ modelEnum: "MODEL_PLACEHOLDER_M402", maxOutputTokens: 128000, thinkingLevel: "HIGH" });
+		const lite = roster.models.find(model => model.id === "gemini-3.1-flash-lite")!;
+		expect(lite.input).toEqual(["text", "image"]);
+		expect(lite.reasoning).toBe(true);
+		const image = roster.models.find(model => model.id === "gemini-3-pro-image")!;
+		expect(image).toMatchObject({ kind: "image", api: "google-generative-ai" });
+	});
+
+	it("refreshes nothing: an expired token or a cooling provider sends no request", async () => {
+		const { fetch, calls } = recordingFetch(() => Response.json({ models: {} }));
+		vi.spyOn(globalThis, "fetch").mockImplementation(fetch);
+		await expect(fetchAntigravityModels(apiKey(0, { expiresAt: Date.now() - 1 }))).rejects.toThrow("expired");
+		new ProviderCooldowns().trip(PROVIDER_ID, "refusal");
+		await expect(fetchAntigravityModels(apiKey())).rejects.toThrow("paused");
+		expect(calls).toHaveLength(0);
+	});
+});
+
+describe("usage", () => {
+	it("parses the quota summary into per-counter limits", async () => {
+		const { fetch, calls } = recordingFetch(() =>
+			Response.json({
+				groups: [
+					{ displayName: "Gemini", buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.25, resetTime: "2030-01-01T00:00:00Z" }] },
+					{ displayName: "Claude and GPT", buckets: [{ bucketId: "3p-5h", window: "5h", remainingFraction: 0.05 }] },
+				],
+			}),
+		);
+		const report = await fetchAntigravityUsage(
+			{ provider: PROVIDER_ID, credential: { type: "oauth", accessToken: "tok", projectId: "proj", accountId: "acc" } } as never,
+			{ fetch } as never,
+		);
+		expect(calls[0]?.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary");
+		expect(calls[0]?.body).toEqual({ project: "proj" });
+		expect(report?.limits.map(limit => [limit.id, limit.status])).toEqual([
+			["google-antigravity:anthropic:default:3p-5h", "warning"],
+			["google-antigravity:openai:default:3p-5h", "warning"],
+			["google-antigravity:google:default:gemini-weekly", "ok"],
+		]);
+	});
+
+	it("probes nothing while the provider cools down", async () => {
+		new ProviderCooldowns().trip(PROVIDER_ID, "refusal");
+		const { fetch, calls } = recordingFetch(() => Response.json({}));
+		const report = await fetchAntigravityUsage({ provider: PROVIDER_ID, credential: { type: "oauth", accessToken: "t", projectId: "p" } } as never, { fetch } as never);
+		expect(report).toBeNull();
+		expect(calls).toHaveLength(0);
+	});
+});
+
+
+describe("host compatibility guard", () => {
+	it("finds every internal the provider calls on the tested omp", () => {
+		expect(missingHostExports()).toEqual([]);
+	});
+
+	it("names each missing export", () => {
+		expect(missingHostExports([["host-module", { present: 1 }, ["present", "gone"]]])).toEqual(["host-module#gone"]);
+	});
+});
