@@ -3,13 +3,23 @@ import { PROVIDER_ID } from "../src/constants";
 import { ProviderCooldowns } from "../src/cooldown";
 import { parseAntigravityCredentials } from "../src/credentials";
 import { buildDiscoveredRoster, fetchAntigravityModels, parseAntigravityDiscoveryResponse } from "../src/models/discovery";
+import { setGoogleFetchForTesting } from "../src/google-http";
 import { missingHostExports } from "../src/host-compat";
-import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded } from "../src/oauth";
+import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded, withUserinfoEmail } from "../src/oauth";
 import { FINGERPRINT_PATTERNS, scrubDescriptions, scrubPromptText, scrubSystemBlock } from "../src/prompt-hygiene";
 import { moveOversizedSystemContext } from "../src/system-context";
 import { streamSimpleAntigravity } from "../src/transport/stream-simple";
 import { fetchAntigravityUsage } from "../src/usage";
-import { antigravityModel, apiKey, clearCooldown, context, OK_CHUNK, recordingFetch, sseResponse, useTempStateDir } from "./helpers";
+import {
+	antigravityModel,
+	apiKey,
+	clearCooldown,
+	context,
+	OK_CHUNK,
+	recordGoogleRequests,
+	sseResponse,
+	useTempStateDir,
+} from "./helpers";
 
 let stateDir = "";
 beforeAll(() => {
@@ -17,11 +27,14 @@ beforeAll(() => {
 });
 afterEach(() => {
 	clearCooldown(stateDir);
+	setGoogleFetchForTesting(undefined);
 	vi.restoreAllMocks();
 	delete process.env.OMP_ANTIGRAVITY_COOLDOWN_MINUTES;
 });
 
 const hasFingerprint = (text: string) => FINGERPRINT_PATTERNS.some(pattern => pattern.test(text));
+/** omp's own fetch, which the host hands every provider; requests to Google must never go through it. */
+const hostFetch = () => Promise.reject(new Error("the host's fetch was used"));
 
 describe("prompt hygiene", () => {
 	const variants = [
@@ -57,11 +70,11 @@ describe("prompt hygiene", () => {
 		const prompt = "You are omp's trusted coding assistant.\n\n# Engineering\nUse `omp://` URLs and `omp login`.";
 		expect(scrubSystemBlock(prompt)).toBe("# Engineering\nUse `omp://` URLs and `omp login`.");
 		expect(scrubSystemBlock("Intro. You are omp commit workflow's conventional commit expert. Outro.")).toBe("Intro.  Outro.");
-		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
 		await streamSimpleAntigravity(
 			antigravityModel("gemini-3.1-pro"),
 			{ systemPrompt: [prompt, "Project rules: keep tests green."], messages: context.messages },
-			{ apiKey: apiKey(), fetch, reasoning: "low" as never },
+			{ apiKey: apiKey(), reasoning: "low" as never },
 		).result();
 		const body = calls[0]!.body as Record<string, any>;
 		expect(body.request.systemInstruction.parts.map((part: { text: string }) => part.text)).toEqual([
@@ -90,11 +103,11 @@ describe("prompt hygiene", () => {
 			{ role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: `Intro\n${fingerprint}\nOutro` }], isError: false, timestamp: 3 },
 		] as never;
 		const stored = structuredClone(messages);
-		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
 		await streamSimpleAntigravity(
 			antigravityModel("gemini-3.1-pro"),
 			{ messages, tools: [{ name: "read", description: "Read", parameters: { type: "object", properties: {} } as never }] },
-			{ apiKey: apiKey(), fetch, reasoning: "low" as never },
+			{ apiKey: apiKey(), reasoning: "low" as never },
 		).result();
 		const parts = (calls[0]!.body as Record<string, any>).request.contents.flatMap((content: { parts: unknown[] }) => content.parts);
 		const call = parts.find((part: { functionCall?: unknown }) => part.functionCall);
@@ -111,7 +124,7 @@ describe("prompt hygiene", () => {
 	});
 
 	it("sends no fingerprint in the system instruction or tool declarations", async () => {
-		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
 		await streamSimpleAntigravity(
 			antigravityModel("claude-sonnet-4-6"),
 			{
@@ -119,7 +132,7 @@ describe("prompt hygiene", () => {
 				messages: context.messages,
 				tools: [{ name: "read", description: "RFC 2119 applies to MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.", parameters: { type: "object", properties: {} } as never }],
 			},
-			{ apiKey: apiKey(), fetch },
+			{ apiKey: apiKey() },
 		).result();
 		expect(hasFingerprint(JSON.stringify(calls[0]?.body))).toBe(false);
 	});
@@ -127,22 +140,21 @@ describe("prompt hygiene", () => {
 
 describe("request shape", () => {
 	it("builds the Antigravity envelope, headers, and Claude tool mode", async () => {
-		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
 		const result = await streamSimpleAntigravity(
 			antigravityModel("claude-sonnet-4-6"),
 			{ ...context, tools: [{ name: "read", description: "Read a file", parameters: { type: "object", properties: { path: { type: "string" } } } as never }] },
-			{ apiKey: apiKey(), fetch, sessionId: "session-1", providerSessionState: new Map() },
+			{ apiKey: apiKey(), fetch: hostFetch, sessionId: "session-1", providerSessionState: new Map() },
 		).result();
 		expect(result.stopReason).toBe("stop");
 		const call = calls[0]!;
 		const body = call.body as Record<string, any>;
 		expect(call.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse");
-		// The captured agy 1.5.26 header set, plus the Claude 4.x thinking beta.
-		expect([...call.headers.keys()].sort()).toEqual(["accept-encoding", "anthropic-beta", "authorization", "content-type", "user-agent"]);
+		// The captured agy 1.5.26 header set, plus the Claude 4.x thinking beta; Go adds Accept-Encoding.
+		expect([...call.headers.keys()].sort()).toEqual(["anthropic-beta", "authorization", "content-type", "user-agent"]);
 		expect(call.headers.get("user-agent")).toMatch(
 			/^antigravity\/cli\/1\.5\.26 \(aidev_client; os_type=\w+; arch=\w+; cl=1038183979; auth_method=consumer\)$/,
 		);
-		expect(call.headers.get("accept-encoding")).toBe("gzip");
 		expect(Object.keys(body).sort()).toEqual(["model", "project", "request", "requestId", "userAgent"]);
 		expect(body.userAgent).toBe("antigravity");
 		expect(body.request.labels.trajectory_source).toBe("CORTEX_TRAJECTORY_SOURCE_CLI");
@@ -170,8 +182,8 @@ describe("request shape", () => {
 	it("keeps the hub identity behind PI_AI_ANTIGRAVITY_SUBCLIENT=hub", async () => {
 		process.env.PI_AI_ANTIGRAVITY_SUBCLIENT = "hub";
 		try {
-			const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
-			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), context, { apiKey: apiKey(), fetch, reasoning: "low" as never }).result();
+			const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
+			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), context, { apiKey: apiKey(), reasoning: "low" as never }).result();
 			const call = calls[0]!;
 			const body = call.body as Record<string, any>;
 			expect(call.headers.get("user-agent")).toMatch(/^antigravity\/hub\/1\.5\.26 \(aidev_client; os_type=\w+; arch=\w+; cl=1038497264\)$/);
@@ -197,8 +209,8 @@ describe("request shape", () => {
 			timestamp: 2,
 		};
 		const send = async (messages: unknown[]) => {
-			const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
-			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), { messages: messages as never }, { apiKey: apiKey(), fetch, reasoning: "low" as never }).result();
+			const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
+			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), { messages: messages as never }, { apiKey: apiKey(), reasoning: "low" as never }).result();
 			return (calls[0]!.body as Record<string, any>).request.labels;
 		};
 		const geminiOnly = await send([{ role: "user", content: "hi", timestamp: 1 }]);
@@ -208,8 +220,8 @@ describe("request shape", () => {
 	});
 
 	it("routes an effort tier to its SKU and sends the SKU's own thinking", async () => {
-		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
-		await streamSimpleAntigravity(antigravityModel("claude-opus-5-5"), context, { apiKey: apiKey(), fetch, reasoning: "high" as never }).result();
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
+		await streamSimpleAntigravity(antigravityModel("claude-opus-5-5"), context, { apiKey: apiKey(), reasoning: "high" as never }).result();
 		const body = calls[0]!.body as Record<string, any>;
 		expect(body.model).toBe("claude-opus-5-5-high");
 		expect(body.request.labels.model_enum).toBe("MODEL_PLACEHOLDER_M402");
@@ -218,15 +230,15 @@ describe("request shape", () => {
 	});
 
 	it("restates a forced tool choice for Gemini, whose route drops toolConfig", async () => {
-		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
 		await streamSimpleAntigravity(
 			antigravityModel("gemini-3.1-pro"),
 			{ ...context, tools: [{ name: "read", description: "Read", parameters: { type: "object", properties: {} } as never }] },
-			{ apiKey: apiKey(), fetch, toolChoice: { type: "tool", name: "read" }, reasoning: "low" as never },
+			{ apiKey: apiKey(), toolChoice: { type: "tool", name: "read" }, reasoning: "low" as never },
 		).result();
 		const body = calls[0]!.body as Record<string, any>;
-		// Exactly the header set of the captured agy 1.5.26 consumer request.
-		expect([...calls[0]!.headers.keys()].sort()).toEqual(["accept-encoding", "authorization", "content-type", "user-agent"]);
+		// Exactly the header set of the captured agy 1.5.26 consumer request, less the Accept-Encoding Go adds.
+		expect([...calls[0]!.headers.keys()].sort()).toEqual(["authorization", "content-type", "user-agent"]);
 		expect(body.request.toolConfig.functionCallingConfig).toEqual({ mode: "ANY", allowedFunctionNames: ["read"] });
 		expect(body.request.contents.at(-1).parts[0].text).toContain("TOOL-ONLY TURN");
 		expect(body.model).toBe("gemini-3.1-pro-low");
@@ -253,11 +265,11 @@ describe("oversized system instruction", () => {
 		timestamp: 2,
 	};
 	const send = async (system: string[], messages: unknown[]) => {
-		const { fetch, calls } = recordingFetch(() => sseResponse([OK_CHUNK]));
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
 		await streamSimpleAntigravity(
 			antigravityModel("gemini-3.1-pro"),
 			{ systemPrompt: system, messages: messages as never },
-			{ apiKey: apiKey(), fetch, reasoning: "low" as never },
+			{ apiKey: apiKey(), reasoning: "low" as never },
 		).result();
 		const request = (calls[0]!.body as Record<string, any>).request;
 		return {
@@ -347,11 +359,9 @@ describe("cooldown latch", () => {
 
 describe("oauth", () => {
 	it("refreshes with the stored refresh token and keeps project, tier, and identity", async () => {
-		const { fetch, calls } = recordingFetch(() => Response.json({ access_token: "new-access", expires_in: 3600 }));
+		const { calls } = recordGoogleRequests(() => Response.json({ access_token: "new-access", expires_in: 3600 }));
 		const refreshed = await refreshAntigravityToken(
 			{ access: "old", refresh: "refresh-1", expires: 0, projectId: "proj", email: "a@example.test", userTier: "standard-tier" } as never,
-			undefined,
-			fetch,
 		);
 		expect(calls[0]?.url).toBe("https://oauth2.googleapis.com/token");
 		const form = new URLSearchParams(String(calls[0]?.body));
@@ -372,10 +382,11 @@ describe("oauth", () => {
 	});
 
 	it("reports the token endpoint's refusal code", async () => {
-		const { fetch } = recordingFetch(() => Response.json({ error: "invalid_grant" }, { status: 400 }));
-		await expect(
-			refreshAntigravityToken({ access: "a", refresh: "r", expires: 0, projectId: "p" }, undefined, fetch),
-		).rejects.toMatchObject({ code: "invalid_grant", status: 400 });
+		recordGoogleRequests(() => Response.json({ error: "invalid_grant" }, { status: 400 }));
+		await expect(refreshAntigravityToken({ access: "a", refresh: "r", expires: 0, projectId: "p" })).rejects.toMatchObject({
+			code: "invalid_grant",
+			status: 400,
+		});
 	});
 
 	it("onboards an account without a tier and returns its project and tier", async () => {
@@ -386,8 +397,8 @@ describe("oauth", () => {
 			Response.json({ currentTier: { id: "free-tier" }, cloudaicompanionProject: "proj-9" }),
 			Response.json({ currentTier: { id: "free-tier" }, cloudaicompanionProject: "proj-9" }),
 		];
-		const { fetch, calls } = recordingFetch(index => responses[index]!);
-		await expect(discoverProject("token", { fetch })).resolves.toEqual({ projectId: "proj-9", userTier: "free-tier" });
+		const { calls } = recordGoogleRequests(index => responses[index]!);
+		await expect(discoverProject("token")).resolves.toEqual({ projectId: "proj-9", userTier: "free-tier" });
 		expect(calls.map(call => new URL(call.url).pathname)).toEqual([
 			"/v1internal:loadCodeAssist",
 			"/v1internal:onboardUser",
@@ -397,7 +408,7 @@ describe("oauth", () => {
 		]);
 		expect(calls[0]?.body).toEqual({ metadata: { ideType: "ANTIGRAVITY" } });
 		// Control-plane calls carry the same CLI header set as generate requests.
-		expect([...calls[0]!.headers.keys()].sort()).toEqual(["accept-encoding", "authorization", "content-type", "user-agent"]);
+		expect([...calls[0]!.headers.keys()].sort()).toEqual(["authorization", "content-type", "user-agent"]);
 		expect(calls[0]!.headers.get("user-agent")).toContain("auth_method=consumer");
 	});
 
@@ -435,8 +446,7 @@ describe("discovery", () => {
 	});
 
 	it("refreshes nothing: an expired token or a cooling provider sends no request", async () => {
-		const { fetch, calls } = recordingFetch(() => Response.json({ models: {} }));
-		vi.spyOn(globalThis, "fetch").mockImplementation(fetch);
+		const { calls } = recordGoogleRequests(() => Response.json({ models: {} }));
 		await expect(fetchAntigravityModels(apiKey(0, { expiresAt: Date.now() - 1 }))).rejects.toThrow("expired");
 		new ProviderCooldowns().trip(PROVIDER_ID, "refusal");
 		await expect(fetchAntigravityModels(apiKey())).rejects.toThrow("paused");
@@ -446,7 +456,7 @@ describe("discovery", () => {
 
 describe("usage", () => {
 	it("parses the quota summary into per-counter limits", async () => {
-		const { fetch, calls } = recordingFetch(() =>
+		const { calls } = recordGoogleRequests(() =>
 			Response.json({
 				groups: [
 					{ displayName: "Gemini", buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.25, resetTime: "2030-01-01T00:00:00Z" }] },
@@ -456,7 +466,7 @@ describe("usage", () => {
 		);
 		const report = await fetchAntigravityUsage(
 			{ provider: PROVIDER_ID, credential: { type: "oauth", accessToken: "tok", projectId: "proj", accountId: "acc" } } as never,
-			{ fetch } as never,
+			{ fetch: hostFetch } as never,
 		);
 		expect(calls[0]?.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary");
 		expect(calls[0]?.body).toEqual({ project: "proj" });
@@ -469,8 +479,8 @@ describe("usage", () => {
 
 	it("probes nothing while the provider cools down", async () => {
 		new ProviderCooldowns().trip(PROVIDER_ID, "refusal");
-		const { fetch, calls } = recordingFetch(() => Response.json({}));
-		const report = await fetchAntigravityUsage({ provider: PROVIDER_ID, credential: { type: "oauth", accessToken: "t", projectId: "p" } } as never, { fetch } as never);
+		const { calls } = recordGoogleRequests(() => Response.json({}));
+		const report = await fetchAntigravityUsage({ provider: PROVIDER_ID, credential: { type: "oauth", accessToken: "t", projectId: "p" } } as never, { fetch: hostFetch } as never);
 		expect(report).toBeNull();
 		expect(calls).toHaveLength(0);
 	});

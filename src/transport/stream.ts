@@ -74,6 +74,7 @@ import {
 import { providerCooldowns } from "../cooldown";
 import { antigravityAccountKey, parseAntigravityCredentials } from "../credentials";
 import { cloudCodeAssistError, isUnattributedAntigravity429 } from "../errors";
+import { googleFetch } from "../google-http";
 import { isTierVariantWireId, type ModelTraits, modelTraits } from "../models/catalog";
 import { accountProfiles, routingFor, sharedProfiles } from "../models/wire-state";
 import { scrubDescriptions, scrubMessages, scrubSystemBlock } from "../prompt-hygiene";
@@ -642,7 +643,7 @@ export const streamAntigravity = (
 			// The backend gates newer models on the client version; a process that
 			// skipped discovery (fresh model cache) must still send the current one.
 			// Resolved before the body is built: its `userAgent` names the version too.
-			await ensureAntigravityVersion(options?.fetch ?? fetch, options?.signal);
+			await ensureAntigravityVersion(options?.signal);
 			let requestBody = buildRequest(
 				model,
 				requestContext,
@@ -656,8 +657,8 @@ export const streamAntigravity = (
 				requestBody = replacementPayload as typeof requestBody;
 			}
 			// The captured agy 1.5.26 consumer request carries exactly Authorization,
-			// Content-Type, Accept-Encoding: gzip and the native User-Agent (see
-			// `client-identity.ts`). The hub subclient adds the correlation headers
+			// Content-Type and the native User-Agent (see `client-identity.ts`), plus
+			// the Accept-Encoding: gzip Go adds. The hub subclient adds the correlation headers
 			// its 2.34.0 language server names (static analysis): request, prompt
 			// and trajectory ids mirroring the envelope, and a fresh trace id.
 			// The native client also sends `x-goog-user-project` and
@@ -854,7 +855,7 @@ export const streamAntigravity = (
 							maxAttempts: CONTINUATION_MAX_ATTEMPTS,
 							defaultDelayMs: attempt => BASE_DELAY_MS * 2 ** attempt,
 							maxDelayMs: options?.maxRetryDelayMs ?? RATE_LIMIT_BUDGET_MS,
-							fetch: options?.fetch,
+							fetch: googleFetch,
 							shouldRetryResponse: (response, bodyText) =>
 								!isUnattributedAntigravity429(
 									model.provider,
@@ -1040,7 +1041,7 @@ export const streamAntigravity = (
 						// after headers; successful SSE uses the iterator's idle watchdog.
 						const watchdog = armPreResponseTimeout(init?.signal ?? undefined, firstEventTimeoutMs);
 						try {
-							const response = await (options?.fetch ?? fetch)(input, { ...init, signal: watchdog.signal });
+							const response = await googleFetch(input, { ...init, signal: watchdog.signal });
 							if (response.ok) watchdog.clear();
 							else pendingErrorBodyGuard = watchdog;
 							return response;
@@ -1103,7 +1104,7 @@ export const streamAntigravity = (
 							throw new AIError.ConfigurationError("Missing request URL");
 						}
 
-						currentResponse = await (options?.fetch ?? fetch)(requestUrl, {
+						currentResponse = await googleFetch(requestUrl, {
 							method: "POST",
 							headers: requestHeaders,
 							body: requestBodyJson,

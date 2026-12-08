@@ -24,6 +24,7 @@ import { ANTIGRAVITY_DAILY_ENDPOINT, PROVIDER_ID } from "./constants";
 import { providerCooldowns } from "./cooldown";
 import { parseAntigravityCredentials } from "./credentials";
 import { cloudCodeAssistError } from "./errors";
+import { googleFetch } from "./google-http";
 import { fetchAntigravityDiscoveryResponse } from "./models/discovery";
 import { routingFor } from "./models/wire-state";
 
@@ -133,7 +134,6 @@ export async function generateAntigravityImage(
 	request: ImageGenerationRequest,
 	options: ImageGenerationOptions,
 ): Promise<ImageGenerationResult> {
-	const fetchImpl = options.fetch ?? fetch;
 	const response = await withAuth(
 		options.apiKey,
 		async rawKey => {
@@ -147,7 +147,6 @@ export async function generateAntigravityImage(
 				userTier: credentials.userTier,
 				endpoint,
 				signal: options.signal,
-				fetcher: fetchImpl,
 			});
 			const advertisedId =
 				advertised && "payload" in advertised
@@ -155,7 +154,7 @@ export async function generateAntigravityImage(
 					: undefined;
 			const targetModel = advertisedId ?? routingFor(model.id)?.requestModelId ?? model.id;
 			const body = buildImageRequest(request, targetModel, credentials.projectId);
-			const result = await fetchImpl(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
+			const result = await googleFetch(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credentials.accessToken}`,

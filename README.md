@@ -24,6 +24,8 @@ omp plugin install ./omp-antigravity
 
 Requires omp 19.4.9 or newer. If your omp already has a built-in `google-antigravity` provider, the extension stays inactive.
 
+On first use the extension downloads a small helper program from this repository's GitHub release and runs it only if its SHA-256 matches the one pinned in the extension; it sends the requests to Google the way Google's `agy` CLI does.
+
 ## Use
 
 ```sh
@@ -44,7 +46,8 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 | Variable | Effect |
 | --- | --- |
 | `OMP_ANTIGRAVITY_COOLDOWN_MINUTES` | Pause after a refused request (default 30, `0` turns the pause off) |
-| `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files |
+| `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files and the helper |
+| `OMP_ANTIGRAVITY_HELPER` | Run this helper build instead of the downloaded one |
 | `OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT` | System prompt size in characters above which project context moves to the first message (default 30000, `0` turns the move off) |
 | `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version |
 | `ANTIGRAVITY_PROJECT_ID` | Use a specific Google Cloud project |
@@ -53,6 +56,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 
 ```sh
 bun install
+scripts/build-helper.sh   # the helper the tests run; needs git and Go 1.26 or newer
 bun test
 bunx tsc --noEmit
 ```

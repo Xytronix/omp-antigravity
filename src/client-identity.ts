@@ -9,9 +9,9 @@
  * CLI (default), from a live capture of agy 1.5.26 signed in with a consumer
  * OAuth token against a localhost stub (2026-12-08). Every Cloud Code Assist
  * call (generate, loadCodeAssist, onboarding, fetchAvailableModels, quota)
- * carries only `Authorization`, `Content-Type: application/json`,
- * `Accept-Encoding: gzip` and
- * `User-Agent: antigravity/cli/1.5.26 (aidev_client; os_type=linux; arch=arm64; cl=1038183979; auth_method=consumer)`:
+ * carries only `Authorization`, `Content-Type: application/json` and
+ * `User-Agent: antigravity/cli/1.5.26 (aidev_client; os_type=linux; arch=arm64; cl=1038183979; auth_method=consumer)`,
+ * plus the `Accept-Encoding: gzip` Go's client adds (`google-http.ts`):
  * no `X-Aicode-*`, no `x-cloudaicompanion-trace-id`, no `x-goog-api-client`.
  * `auth_method=consumer` is therefore sent by default for the CLI.
  *
@@ -27,7 +27,7 @@
  * with the subclient's pinned release as the offline fallback.
  * Overrides: PI_AI_ANTIGRAVITY_VERSION / _CL / _OS / _ARCH / _AUTH_METHOD / _PURPOSE.
  */
-import type { FetchImpl } from "@oh-my-pi/pi-utils";
+import { googleFetch } from "./google-http";
 
 export type AntigravitySubclient = "hub" | "cli";
 
@@ -60,10 +60,10 @@ const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 // Version lookup (stale-while-revalidate, never rejects)
 // ---------------------------------------------------------------------------
 
-type VersionResolver = (fetcher: FetchImpl, signal: AbortSignal) => Promise<string | null>;
+type VersionResolver = (signal: AbortSignal) => Promise<string | null>;
 
 interface VersionLookup {
-	ensure(fetcher?: FetchImpl, signal?: AbortSignal): Promise<void>;
+	ensure(signal?: AbortSignal): Promise<void>;
 	current(): string | undefined;
 	resetForTest(): void;
 }
@@ -83,10 +83,10 @@ function createVersionLookup(resolve: VersionResolver): VersionLookup {
 	let failedAt: number | undefined;
 	let inflight: Promise<void> | null = null;
 
-	const lookup = async (fetcher: FetchImpl): Promise<void> => {
+	const lookup = async (): Promise<void> => {
 		let resolved: string | null = null;
 		try {
-			resolved = await resolve(fetcher, AbortSignal.timeout(LOOKUP_TIMEOUT_MS));
+			resolved = await resolve(AbortSignal.timeout(LOOKUP_TIMEOUT_MS));
 		} catch {
 			// The last good (or pinned) version stays valid when the source is unreachable.
 		} finally {
@@ -101,22 +101,22 @@ function createVersionLookup(resolve: VersionResolver): VersionLookup {
 		}
 	};
 
-	const start = (fetcher: FetchImpl, now: number): Promise<void> | null => {
+	const start = (now: number): Promise<void> | null => {
 		if (inflight) return inflight;
 		if (failedAt !== undefined && now - failedAt < LOOKUP_RETRY_MS) return null;
-		inflight = lookup(fetcher);
+		inflight = lookup();
 		return inflight;
 	};
 
 	return {
-		ensure(fetcher: FetchImpl = fetch, signal?: AbortSignal): Promise<void> {
+		ensure(signal?: AbortSignal): Promise<void> {
 			if (signal?.aborted) return Promise.resolve();
 			const now = Date.now();
 			if (version !== undefined) {
-				if (now - resolvedAt >= LOOKUP_TTL_MS) start(fetcher, now);
+				if (now - resolvedAt >= LOOKUP_TTL_MS) start(now);
 				return Promise.resolve();
 			}
-			const pending = start(fetcher, now);
+			const pending = start(now);
 			if (!pending) return Promise.resolve();
 			if (!signal) return pending;
 			const { promise: aborted, resolve: release } = Promise.withResolvers<void>();
@@ -178,18 +178,20 @@ export function getAntigravityCliManifestKey(
 	return `${build.os}_${build.arch}${build.os === "linux" && musl ? "_musl" : ""}`;
 }
 
-const hubVersionLookup = createVersionLookup(async (fetcher, signal) => {
-	const response = await fetcher(ANTIGRAVITY_HUB_MANIFEST_URL, {
+const hubVersionLookup = createVersionLookup(async signal => {
+	const response = await googleFetch(ANTIGRAVITY_HUB_MANIFEST_URL, {
 		headers: { "Cache-Control": "no-cache", "User-Agent": "electron-builder" },
 		signal,
+		client: "updater",
 	});
 	return response.ok ? parseAntigravityManifestVersion(await response.text()) : null;
 });
 
-const cliVersionLookup = createVersionLookup(async (fetcher, signal) => {
-	const response = await fetcher(`${ANTIGRAVITY_CLI_MANIFEST_BASE_URL}/${getAntigravityCliManifestKey()}.json`, {
-		headers: { "Cache-Control": "no-cache" },
+// agy's updater sends no header of its own.
+const cliVersionLookup = createVersionLookup(async signal => {
+	const response = await googleFetch(`${ANTIGRAVITY_CLI_MANIFEST_BASE_URL}/${getAntigravityCliManifestKey()}.json`, {
 		signal,
+		client: "updater",
 	});
 	return response.ok ? parseAntigravityCliManifestVersion(await response.json()) : null;
 });
@@ -223,9 +225,9 @@ export function getAntigravityVersion(): string {
 }
 
 /** Resolve the selected subclient's latest release (skipped when PI_AI_ANTIGRAVITY_VERSION pins one). */
-export function ensureAntigravityVersion(fetcher: FetchImpl = fetch, signal?: AbortSignal): Promise<void> {
+export function ensureAntigravityVersion(signal?: AbortSignal): Promise<void> {
 	if (process.env.PI_AI_ANTIGRAVITY_VERSION) return Promise.resolve();
-	return SUBCLIENTS[getAntigravitySubclient()].lookup.ensure(fetcher, signal);
+	return SUBCLIENTS[getAntigravitySubclient()].lookup.ensure(signal);
 }
 
 /** Drops every subclient's discovered version and back-off; tests only. */
@@ -271,13 +273,11 @@ export function getAntigravityUserAgent(): string {
 
 /**
  * Client headers for every Antigravity Cloud Code Assist request. The native
- * client is Go `net/http`: `Accept-Encoding: gzip` and no `Accept`.
+ * client is Go `net/http`, which adds `Accept-Encoding: gzip` itself (as the
+ * helper does) and sends no `Accept`.
  */
-export function getAntigravityHeaders(userAgent: string = getAntigravityUserAgent()): {
-	"User-Agent": string;
-	"Accept-Encoding": string;
-} {
-	return { "User-Agent": userAgent, "Accept-Encoding": "gzip" };
+export function getAntigravityHeaders(userAgent: string = getAntigravityUserAgent()): { "User-Agent": string } {
+	return { "User-Agent": userAgent };
 }
 
 /**

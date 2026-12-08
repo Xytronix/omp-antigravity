@@ -9,10 +9,10 @@ import type { Api, ModelSpec, ThinkingConfig } from "@oh-my-pi/pi-ai/types";
 import { collapseVariants } from "@oh-my-pi/pi-catalog/compat/collapse";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { type } from "@oh-my-pi/omptype";
-import type { FetchImpl } from "@oh-my-pi/pi-utils";
 import { type AntigravityModelWireProfile, ensureAntigravityVersion, getAntigravityHeaders } from "../client-identity";
 import { ANTIGRAVITY_DAILY_ENDPOINT, PROVIDER_API, PROVIDER_ID } from "../constants";
 import { providerCooldowns } from "../cooldown";
+import { googleFetch } from "../google-http";
 import { antigravityAccountKey, parseAntigravityCredentials } from "../credentials";
 import {
 	type AntigravityModelConfig,
@@ -135,15 +135,13 @@ export async function fetchAntigravityDiscoveryResponse(options: {
 	userTier?: string;
 	endpoint?: string;
 	signal?: AbortSignal;
-	fetcher?: FetchImpl;
 }): Promise<DiscoveryResponse | null> {
-	const fetcher = options.fetcher ?? fetch;
-	await ensureAntigravityVersion(fetcher, options.signal);
+	await ensureAntigravityVersion(options.signal);
 	// The daily host, as agy uses; AICODE_ENDPOINT_URL (the native override) or an explicit endpoint replaces it.
 	const endpoint = (options.endpoint || process.env.AICODE_ENDPOINT_URL || ANTIGRAVITY_DAILY_ENDPOINT).replace(/\/+$/, "");
 	let response: Response;
 	try {
-		response = await fetcher(`${endpoint}${FETCH_AVAILABLE_MODELS_PATH}`, {
+		response = await googleFetch(`${endpoint}${FETCH_AVAILABLE_MODELS_PATH}`, {
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${options.token}`,
@@ -262,13 +260,17 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
 /**
  * `fetchDynamicModels` for the provider. It refreshes nothing: an expired or
  * missing token, a cooling provider, a 401/403, or a transient failure throws,
- * which leaves the host's cached roster in place and retries later.
+ * which leaves the host's cached roster in place and retries later. A host
+ * that peeks the key without the provider's `getApiKey` passes the bare access
+ * token, which names no project; discovery then sends nothing and returns the
+ * bundled roster.
  */
 export async function fetchAntigravityModels(
 	apiKey: string | undefined,
-	options: { fetcher?: FetchImpl; signal?: AbortSignal } = {},
+	options: { signal?: AbortSignal } = {},
 ): Promise<AntigravityModelConfig[]> {
 	if (!apiKey) throw new Error("google-antigravity discovery skipped: no login");
+	if (!apiKey.trimStart().startsWith("{")) return STATIC_ROWS.map(toModelConfig);
 	const credentials = parseAntigravityCredentials(apiKey);
 	providerCooldowns.assertReady(PROVIDER_ID);
 	if (credentials.expiresAt !== undefined && credentials.expiresAt <= Date.now()) {
@@ -279,7 +281,6 @@ export async function fetchAntigravityModels(
 		projectId: credentials.projectId,
 		userTier: credentials.userTier,
 		signal: options.signal,
-		fetcher: options.fetcher,
 	});
 	if (!response) throw new Error("google-antigravity discovery failed");
 	if ("rejectedStatus" in response) {

@@ -9,6 +9,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Bootstraps the pinned Go toolchain, which scripts/build-helper.sh builds from source.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: go-toolchain-${{ runner.os }}-${{ hashFiles('scripts/build-helper.sh') }}
+      - name: Build the helper and check it against the pinned checksums
+        run: |
+          scripts/build-helper.sh
+          git diff --exit-code src/helper-checksums.ts
+      - name: Test the helper
+        working-directory: helper
+        run: GOTOOLCHAIN=local "../.cache/go-$(sed -n 's/^GO_COMMIT=//p' ../scripts/build-helper.sh)/bin/go" test ./...
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun x tsc --noEmit -p tsconfig.json

@@ -6,7 +6,8 @@
  * onboarding to the free tier when the account has no tier yet, and a second
  * loadCodeAssist for the project and tier. The stored credential and the API
  * key keep the shapes of omp's former built-in google-antigravity login, so
- * credentials it stored keep working.
+ * credentials it stored keep working. Requests to Google's OAuth, userinfo, and
+ * Cloud Code Assist endpoints go out as Google's agy CLI sends them (see `google-http`).
  */
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { OAuthCallbackFlow } from "@oh-my-pi/pi-ai/oauth/callback-server";
@@ -14,8 +15,8 @@ import { generatePKCE } from "@oh-my-pi/pi-ai/oauth/pkce";
 import type { OAuthController, OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
 import { raceWithSignal } from "@oh-my-pi/pi-ai/utils/abort";
 import { type } from "@oh-my-pi/omptype";
-import type { FetchImpl } from "@oh-my-pi/pi-utils";
 import { getAntigravityHeaders } from "./client-identity";
+import { googleFetch } from "./google-http";
 import { PROVIDER_ID, PROVIDER_NAME, SUPPORTED_ROUTES } from "./constants";
 import { extractGoogleValidationUrl, formatGoogleValidationRequiredMessage } from "./validation";
 
@@ -29,7 +30,9 @@ const CLIENT_ID = atob(
 const CLIENT_SECRET = atob("R09DU1BYLUs1OEZXUjQ4NkxkTEoxbUxCOHNYQzR6NnFEQWY=");
 const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const USERINFO_URL = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json";
+const USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
+/** The one header agy's Go OAuth client sets on token requests; Go adds Host, User-Agent, Content-Length and Accept-Encoding. */
+const TOKEN_REQUEST_HEADERS = Object.freeze({ "Content-Type": "application/x-www-form-urlencoded" });
 const SCOPES = [
 	"https://www.googleapis.com/auth/cloud-platform",
 	"https://www.googleapis.com/auth/userinfo.email",
@@ -68,17 +71,13 @@ function throwIfLoginCancelled(signal: AbortSignal | undefined): void {
 	if (signal?.aborted) throw new AIError.LoginCancelledError(`OAuth login cancelled: ${String(signal.reason)}`);
 }
 
-/** `fetch` with the controller signal plus a per-request timeout, so a stalled endpoint fails login instead of hanging it. */
-async function oauthFetch(
-	url: string,
-	init: RequestInit,
-	options: { signal?: AbortSignal; timeoutMs?: number; fetch?: FetchImpl },
-): Promise<Response> {
+/** Helper fetch with the controller signal plus a per-request timeout, so a stalled endpoint fails login instead of hanging it. */
+async function oauthFetch(url: string, init: RequestInit, options: { signal?: AbortSignal; timeoutMs?: number }): Promise<Response> {
 	const timeoutMs = options.timeoutMs ?? OAUTH_REQUEST_TIMEOUT_MS;
 	const timeoutSignal = AbortSignal.timeout(timeoutMs);
 	const requestSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 	try {
-		return await (options.fetch ?? fetch)(url, { ...init, signal: requestSignal });
+		return await googleFetch(url, { ...init, signal: requestSignal });
 	} catch (err) {
 		throwIfLoginCancelled(options.signal);
 		if (timeoutSignal.aborted) {
@@ -104,22 +103,29 @@ function refusalCode(body: unknown): string | undefined {
 	return undefined;
 }
 
+/** A form body as Go's `url.Values.Encode` writes it: keys sorted, then `url.QueryEscape` (only `A-Za-z0-9-_.~` literal, space as `+`). */
+export function goFormEncode(params: Record<string, string>): string {
+	const escape = (value: string) =>
+		encodeURIComponent(value)
+			.replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+			.replace(/%20/g, "+");
+	return Object.keys(params)
+		.sort()
+		.map(key => `${escape(key)}=${escape(params[key]!)}`)
+		.join("&");
+}
+
 async function postTokenRequest(
 	params: Record<string, string>,
 	kind: "token-exchange" | "token-refresh",
 	signal: AbortSignal | undefined,
-	fetchImpl: FetchImpl | undefined,
 ): Promise<Record<string, unknown>> {
 	let response: Response;
 	try {
 		response = await oauthFetch(
 			TOKEN_URL,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/x-www-form-urlencoded" },
-				body: new URLSearchParams(params).toString(),
-			},
-			{ signal, fetch: fetchImpl },
+			{ method: "POST", headers: TOKEN_REQUEST_HEADERS, body: goFormEncode(params) },
+			{ signal },
 		);
 	} catch (cause) {
 		if (cause instanceof AIError.OAuthError || cause instanceof AIError.LoginCancelledError) throw cause;
@@ -172,16 +178,13 @@ function mapTokenResponse(body: Record<string, unknown>, previousRefresh?: strin
 }
 
 /** Bearer userinfo lookup; failures leave the email unset. */
-async function withUserinfoEmail(
-	credentials: OAuthCredentials,
-	signal: AbortSignal | undefined,
-	fetchImpl: FetchImpl | undefined,
-): Promise<OAuthCredentials> {
+export async function withUserinfoEmail(credentials: OAuthCredentials, signal: AbortSignal | undefined): Promise<OAuthCredentials> {
 	try {
-		const response = await (fetchImpl ?? fetch)(USERINFO_URL, {
-			headers: { Authorization: `Bearer ${credentials.access}` },
-			signal,
-		});
+		const response = await oauthFetch(
+			USERINFO_URL,
+			{ method: "GET", headers: { Authorization: `Bearer ${credentials.access}` } },
+			{ signal },
+		);
 		if (!response.ok) return credentials;
 		const body: unknown = await response.json();
 		if (body && typeof body === "object" && "email" in body && typeof body.email === "string" && body.email) {
@@ -201,7 +204,6 @@ async function withUserinfoEmail(
 interface CloudCodeContext {
 	headers: Record<string, string>;
 	signal?: AbortSignal;
-	fetch?: FetchImpl;
 }
 
 const userTierSchema = type({ "id?": "string" });
@@ -266,11 +268,7 @@ async function requestCloudCodeAssist(
 		request.body === undefined
 			? { method: request.method, headers: context.headers }
 			: { method: request.method, headers: context.headers, body: request.body };
-	const response = await oauthFetch(request.url, init, {
-		signal: context.signal,
-		timeoutMs: request.timeoutMs,
-		fetch: context.fetch,
-	});
+	const response = await oauthFetch(request.url, init, { signal: context.signal, timeoutMs: request.timeoutMs });
 	if (response.status !== 200) {
 		const errorText = await response.text();
 		throw provisioningError(`${request.label} failed: ${response.status} ${response.statusText}: ${errorText}`, {
@@ -376,13 +374,12 @@ export interface DiscoveredProject {
 
 export async function discoverProject(
 	accessToken: string,
-	options: { onProgress?: (message: string) => void; signal?: AbortSignal; fetch?: FetchImpl } = {},
+	options: { onProgress?: (message: string) => void; signal?: AbortSignal } = {},
 ): Promise<DiscoveredProject> {
 	const { onProgress, signal } = options;
 	const context: CloudCodeContext = {
 		headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", ...getAntigravityHeaders() },
 		signal,
-		fetch: options.fetch,
 	};
 	onProgress?.("Checking Cloud Code Assist account status...");
 	try {
@@ -455,7 +452,6 @@ class AntigravityLoginFlow extends OAuthCallbackFlow {
 			},
 			"token-exchange",
 			signal,
-			this.ctrl.fetch,
 		);
 		throwIfLoginCancelled(signal);
 		if (typeof body.refresh_token !== "string" || body.refresh_token === "") {
@@ -464,15 +460,11 @@ class AntigravityLoginFlow extends OAuthCallbackFlow {
 				provider: PROVIDER_ID,
 			});
 		}
-		const credentials = await withUserinfoEmail(mapTokenResponse(body), signal, this.ctrl.fetch);
+		const credentials = await withUserinfoEmail(mapTokenResponse(body), signal);
 		throwIfLoginCancelled(signal);
 		let discovered: DiscoveredProject;
 		try {
-			discovered = await discoverProject(credentials.access, {
-				onProgress: this.ctrl.onProgress,
-				signal,
-				fetch: this.ctrl.fetch,
-			});
+			discovered = await discoverProject(credentials.access, { onProgress: this.ctrl.onProgress, signal });
 		} catch (error) {
 			const validationUrl = extractGoogleValidationUrl(error instanceof Error ? error.message : String(error));
 			if (!validationUrl) throw error;
@@ -515,11 +507,7 @@ export function refreshNotNeeded(credentials: OAuthCredentials, reason: string |
  * Refresh-token grant. A refresh never reports the project or tier, so both
  * carry over from the stored credential, which must already have a project.
  */
-export async function refreshAntigravityToken(
-	credentials: OAuthCredentials,
-	signal?: AbortSignal,
-	fetchImpl?: FetchImpl,
-): Promise<AntigravityCredentials> {
+export async function refreshAntigravityToken(credentials: OAuthCredentials, signal?: AbortSignal): Promise<AntigravityCredentials> {
 	const stored = credentials as AntigravityCredentials;
 	if (!stored.projectId) {
 		throw new AIError.OAuthError("google-antigravity credentials have no projectId; use /login to sign in again", {
@@ -536,7 +524,6 @@ export async function refreshAntigravityToken(
 		},
 		"token-refresh",
 		signal,
-		fetchImpl,
 	);
 	const refreshed = mapTokenResponse(body, stored.refresh);
 	return {

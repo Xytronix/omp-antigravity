@@ -17,6 +17,7 @@ import type {
 import { getAntigravityHeaders } from "./client-identity";
 import { PROVIDER_ID } from "./constants";
 import { providerCooldowns } from "./cooldown";
+import { googleFetch } from "./google-http";
 import { buildAntigravityFetchModelsBody } from "./models/discovery";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -447,11 +448,9 @@ function buildQuotaSummaryReport(
 	};
 }
 
-async function fetchAntigravityEndpoint(
-	request: AntigravityEndpointRequest,
-	ctx: UsageFetchContext,
-): Promise<AntigravityEndpointResult> {
-	const response = await ctx.fetch(`${request.endpoint}${request.path}`, {
+/** Sent by the helper, never the host's fetch, so it leaves as agy's would. */
+async function fetchAntigravityEndpoint(request: AntigravityEndpointRequest): Promise<AntigravityEndpointResult> {
+	const response = await googleFetch(`${request.endpoint}${request.path}`, {
 		method: "POST",
 		headers: {
 			Authorization: `Bearer ${request.accessToken}`,
@@ -505,14 +504,11 @@ export async function fetchAntigravityUsage(
 	// model catalog response, it reports both the rolling five-hour and weekly
 	// buckets even when neither is exhausted. Its body stays `{project}`: which
 	// further request fields the native client fills here is unverified.
-	const summaryResult = await fetchAntigravityEndpoint(
-		{
-			...endpointRequest,
-			path: RETRIEVE_USER_QUOTA_SUMMARY_PATH,
-			body: JSON.stringify({ project: credential.projectId }),
-		},
-		ctx,
-	);
+	const summaryResult = await fetchAntigravityEndpoint({
+		...endpointRequest,
+		path: RETRIEVE_USER_QUOTA_SUMMARY_PATH,
+		body: JSON.stringify({ project: credential.projectId }),
+	});
 	if (summaryResult.response.ok) {
 		const summaryData = (await summaryResult.response.json()) as AntigravityQuotaSummaryResponse;
 		const summaryReport = buildQuotaSummaryReport(summaryData, params, summaryResult.endpoint, nowMs);
@@ -522,16 +518,11 @@ export async function fetchAntigravityUsage(
 	// Older Cloud Code Assist deployments and compatible proxies may not expose
 	// retrieveUserQuotaSummary. Preserve the model-level quota parser as a
 	// fallback rather than dropping usage reporting for those endpoints.
-	const legacyResult = await fetchAntigravityEndpoint(
-		{
-			...endpointRequest,
-			path: FETCH_AVAILABLE_MODELS_PATH,
-			body: JSON.stringify(
-				buildAntigravityFetchModelsBody({ projectId: credential.projectId, userTier: usageTier(credential) }),
-			),
-		},
-		ctx,
-	);
+	const legacyResult = await fetchAntigravityEndpoint({
+		...endpointRequest,
+		path: FETCH_AVAILABLE_MODELS_PATH,
+		body: JSON.stringify(buildAntigravityFetchModelsBody({ projectId: credential.projectId, userTier: usageTier(credential) })),
+	});
 	if (!legacyResult.response.ok) {
 		ctx.logger?.warn("Antigravity usage fetch failed", {
 			status: legacyResult.response.status ?? summaryResult.response.status ?? 0,

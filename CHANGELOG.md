@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5
+
+- Every request to Google (sign-in, token refresh, account email lookup, chat, model discovery, usage, image generation and the client version check) is now sent by a small helper program that uses Go's HTTP client configured as Google's agy CLI configures its own. On the wire these requests match agy's: the same TLS handshake, HTTP version, headers in the same order, form field order, userinfo endpoint, and reused connections.
+- Proxies come from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (including IP ranges), read exactly as agy reads them; omp's own proxy and CA settings no longer apply to this provider.
+- The helper is downloaded once from this extension's GitHub release on first use and runs only if it matches the SHA-256 pinned in the extension; without it nothing is sent. `OMP_ANTIGRAVITY_HELPER` runs a local build instead (`scripts/build-helper.sh`).
+- Model discovery never refreshes an access token: with an expired token it sends nothing and the cached model list stays.
+
 ## 0.1.3
 
 - A system prompt over 30,000 characters, which Google refuses with the same bare 429, now has its project context (context files, workspace tree, skills list) sent at the start of the first user message instead; `OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT` changes the limit and `0` turns this off. Saved sessions are unchanged.
