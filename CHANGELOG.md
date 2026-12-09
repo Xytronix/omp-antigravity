@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.1.5
+## 0.1.6
 
 - Every request to Google (sign-in, token refresh, account email lookup, chat, model discovery, usage, image generation and the client version check) is now sent by a small helper program that uses Go's HTTP client configured as Google's agy CLI configures its own. On the wire these requests match agy's: the same TLS handshake, HTTP version, headers in the same order, form field order, userinfo endpoint, and reused connections.
 - Proxies come from `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (including IP ranges), read exactly as agy reads them; omp's own proxy and CA settings no longer apply to this provider.
 - The helper is downloaded once from this extension's GitHub release on first use and runs only if it matches the SHA-256 pinned in the extension; without it nothing is sent. `OMP_ANTIGRAVITY_HELPER` runs a local build instead (`scripts/build-helper.sh`).
-- Model discovery never refreshes an access token: with an expired token it sends nothing and the cached model list stays.
+- When the helper is missing, not published for your platform, or fails its checksum, the error says that nothing was sent, names the release file it expected, and points to `OMP_ANTIGRAVITY_HELPER` for a local build.
+- By default, model discovery sends nothing and never refreshes an access token; the bundled or cached model list stays.
+- `OMP_ANTIGRAVITY_DISCOVERY_REFRESH=1` (or `true`) fetches the account's model list from Google in omp sessions, using the project and tier of your stored login. An access token that has expired or expires within a minute is refreshed first through omp, which saves the new token. Nothing is sent while the provider is paused after a refused request.
 
 ## 0.1.3
 

@@ -5,6 +5,7 @@
  * collapse to logical ids through the reviewed table; a missing capability
  * flag reads as unknown and takes the bundled row's value.
  */
+import type { AuthStorage } from "@oh-my-pi/pi-ai";
 import type { Api, ModelSpec, ThinkingConfig } from "@oh-my-pi/pi-ai/types";
 import { collapseVariants } from "@oh-my-pi/pi-catalog/compat/collapse";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
@@ -13,7 +14,7 @@ import { type AntigravityModelWireProfile, ensureAntigravityVersion, getAntigrav
 import { ANTIGRAVITY_DAILY_ENDPOINT, PROVIDER_API, PROVIDER_ID } from "../constants";
 import { providerCooldowns } from "../cooldown";
 import { googleFetch } from "../google-http";
-import { antigravityAccountKey, parseAntigravityCredentials } from "../credentials";
+import { antigravityAccountKey, type ParsedCredentials, parseAntigravityCredentials } from "../credentials";
 import {
 	type AntigravityModelConfig,
 	COLLAPSE_TABLE,
@@ -257,18 +258,60 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
 	return { models, routing, profiles };
 }
 
+/** `OMP_ANTIGRAVITY_DISCOVERY_REFRESH` set to `1` or `true` turns on discovery from the stored login. */
+function discoveryRefreshEnabled(): boolean {
+	const value = process.env.OMP_ANTIGRAVITY_DISCOVERY_REFRESH?.trim().toLowerCase();
+	return value === "1" || value === "true";
+}
+
 /**
- * `fetchDynamicModels` for the provider. It refreshes nothing: an expired or
- * missing token, a cooling provider, a 401/403, or a transient failure throws,
- * which leaves the host's cached roster in place and retries later. A host
- * that peeks the key without the provider's `getApiKey` passes the bare access
- * token, which names no project; discovery then sends nothing and returns the
- * bundled roster.
+ * The structured key of the stored login behind `apiKey`: the access token the
+ * host peeked (bare or structured), or with none (the stored one expired) the
+ * account the host's peek picks among expired ones. The host's own on-use path
+ * resolves the row, so a token that is expired or due within its refresh
+ * window is refreshed there and the host stores the new one.
+ */
+async function storedLoginKey(apiKey: string | undefined, hostAuth: AuthStorage, signal?: AbortSignal): Promise<string> {
+	const access =
+		apiKey === undefined
+			? await hostAuth.keys.peek(PROVIDER_ID, { includeExpired: true })
+			: apiKey.trimStart().startsWith("{")
+				? parseAntigravityCredentials(apiKey).accessToken
+				: apiKey;
+	if (!access) throw new Error("google-antigravity discovery skipped: no login");
+	const row = hostAuth.credentials
+		.list(PROVIDER_ID)
+		.find(entry => entry.credential.type === "oauth" && entry.credential.access === access);
+	if (!row) throw new Error("google-antigravity discovery skipped: no stored login holds the key omp passed");
+	const resolved = await hostAuth.oauth.accessById(PROVIDER_ID, row.id, { signal });
+	if (!resolved?.ok) throw new Error(`google-antigravity discovery skipped: ${resolved?.error ?? "the stored login was removed"}`);
+	return resolved.apiKey;
+}
+
+/**
+ * `fetchDynamicModels` for the provider. omp 19.4.9 peeks the key without the
+ * provider's `getApiKey`, so discovery gets the bare stored access token, which
+ * names no project, or nothing once that token expired.
+ *
+ * By default discovery refreshes nothing: given a bare token it sends nothing
+ * and returns the bundled roster. With {@link discoveryRefreshEnabled}, the
+ * project and tier come from the stored login in `hostAuth` (the host's
+ * credential store, taken from the session context), whose token the host
+ * refreshes first when due. Either way a missing token, a cooling provider
+ * (checked before any request, a refresh included), a 401/403, or a transient
+ * failure throws, which leaves the host's cached roster in place and retries
+ * later.
  */
 export async function fetchAntigravityModels(
 	apiKey: string | undefined,
-	options: { signal?: AbortSignal } = {},
+	options: { signal?: AbortSignal; hostAuth?: AuthStorage } = {},
 ): Promise<AntigravityModelConfig[]> {
+	if (discoveryRefreshEnabled()) {
+		providerCooldowns.assertReady(PROVIDER_ID);
+		if (!options.hostAuth) throw new Error("google-antigravity discovery skipped: the stored login is read in an omp session, and none has started yet");
+		const key = await storedLoginKey(apiKey, options.hostAuth, options.signal);
+		return discoverRoster(parseAntigravityCredentials(key), options.signal);
+	}
 	if (!apiKey) throw new Error("google-antigravity discovery skipped: no login");
 	if (!apiKey.trimStart().startsWith("{")) return STATIC_ROWS.map(toModelConfig);
 	const credentials = parseAntigravityCredentials(apiKey);
@@ -276,11 +319,16 @@ export async function fetchAntigravityModels(
 	if (credentials.expiresAt !== undefined && credentials.expiresAt <= Date.now()) {
 		throw new Error("google-antigravity discovery skipped: access token expired (refreshed only on use)");
 	}
+	return discoverRoster(credentials, options.signal);
+}
+
+/** One `fetchAvailableModels` with `credentials`; the account's roster, its routing and wire profiles recorded. */
+async function discoverRoster(credentials: ParsedCredentials, signal: AbortSignal | undefined): Promise<AntigravityModelConfig[]> {
 	const response = await fetchAntigravityDiscoveryResponse({
 		token: credentials.accessToken,
 		projectId: credentials.projectId,
 		userTier: credentials.userTier,
-		signal: options.signal,
+		signal,
 	});
 	if (!response) throw new Error("google-antigravity discovery failed");
 	if ("rejectedStatus" in response) {

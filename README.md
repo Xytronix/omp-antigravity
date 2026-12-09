@@ -49,6 +49,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 | `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files and the helper |
 | `OMP_ANTIGRAVITY_HELPER` | Run this helper build instead of the downloaded one |
 | `OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT` | System prompt size in characters above which project context moves to the first message (default 30000, `0` turns the move off) |
+| `OMP_ANTIGRAVITY_DISCOVERY_REFRESH` | `1` or `true`: fetch the account's model list from Google in omp sessions, refreshing an expired access token through omp first (default off: discovery sends nothing and the bundled or cached list stays) |
 | `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version |
 | `ANTIGRAVITY_PROJECT_ID` | Use a specific Google Cloud project |
 

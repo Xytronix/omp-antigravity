@@ -1,4 +1,5 @@
 /** The `registerProvider` call for google-antigravity. */
+import type { AuthStorage } from "@oh-my-pi/pi-ai";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { ANTIGRAVITY_DAILY_ENDPOINT, BAN_RISK_NOTICE, PROVIDER_API, PROVIDER_ID, PROVIDER_NAME } from "./constants";
 import { generateAntigravityImage } from "./images";
@@ -25,7 +26,10 @@ let noticeShown = false;
 
 export function registerAntigravityProvider(pi: ExtensionAPI): void {
 	pi.logger.warn(BAN_RISK_NOTICE);
+	// omp hands discovery no handle on its credential store; every session context carries one.
+	let hostAuth: AuthStorage | undefined;
 	pi.on("session_start", (_event, ctx) => {
+		hostAuth = ctx.modelRegistry.authStorage;
 		if (noticeShown || !ctx.hasUI) return;
 		noticeShown = true;
 		ctx.ui.notify(BAN_RISK_NOTICE, "warning");
@@ -35,7 +39,7 @@ export function registerAntigravityProvider(pi: ExtensionAPI): void {
 		baseUrl: ANTIGRAVITY_DAILY_ENDPOINT,
 		streamSimple: streamSimpleAntigravity,
 		models: STATIC_ROWS.map(toModelConfig),
-		fetchDynamicModels: apiKey => fetchAntigravityModels(apiKey),
+		fetchDynamicModels: apiKey => fetchAntigravityModels(apiKey, { hostAuth }),
 		usage: antigravityUsageProvider,
 		generateImage: generateAntigravityImage,
 		rules: ANTIGRAVITY_RULES,

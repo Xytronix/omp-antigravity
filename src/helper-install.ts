@@ -43,6 +43,8 @@ export async function installHelper(url: string, expected: string, target: strin
 	return target;
 }
 
+const LOCAL_BUILD = "for a local build, run scripts/build-helper.sh and set OMP_ANTIGRAVITY_HELPER to the helper it built";
+
 /** Path of the helper to start: the `OMP_ANTIGRAVITY_HELPER` build, or the verified release build. */
 export async function resolveHelperPath(): Promise<string> {
 	const override = process.env.OMP_ANTIGRAVITY_HELPER;
@@ -50,12 +52,16 @@ export async function resolveHelperPath(): Promise<string> {
 		if (!fs.existsSync(override)) throw new Error(`OMP_ANTIGRAVITY_HELPER names ${override}, which does not exist`);
 		return override;
 	}
-	const asset = helperAssetName();
-	const expected = asset === undefined ? undefined : HELPER_SHA256[asset];
-	if (asset === undefined || expected === undefined) {
-		throw new Error(
-			`no helper build is published for ${process.platform}-${process.arch}; build one with scripts/build-helper.sh and set OMP_ANTIGRAVITY_HELPER to it`,
-		);
+	const asset = helperAssetName() ?? `omp-antigravity-helper-${process.platform}-${process.arch}`;
+	const expected = HELPER_SHA256[asset];
+	const release = `release v${HELPER_VERSION}`;
+	if (expected === undefined) {
+		throw new Error(`${release} publishes no ${asset}, so there is no helper for ${process.platform}-${process.arch}; ${LOCAL_BUILD}`);
 	}
-	return installHelper(`${RELEASE_URL}/${asset}`, expected, path.join(stateDir(), "helper", HELPER_VERSION, asset));
+	try {
+		return await installHelper(`${RELEASE_URL}/${asset}`, expected, path.join(stateDir(), "helper", HELPER_VERSION, asset));
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(`${asset} of ${release} could not be installed (${reason}); ${LOCAL_BUILD}`, { cause: error });
+	}
 }
