@@ -40,6 +40,8 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 - Requests carry no omp identity line and no wording known to trigger those refusals.
 - That wording is also removed from conversation text sent to Google (your messages, tool output, earlier replies); your saved session is not changed.
 - Google also refuses very large system prompts, so past 30,000 characters the project context (context files, workspace tree, skills list) is sent at the start of the first message instead; your saved session is not changed.
+- Access tokens are refreshed the way Google's `agy` CLI refreshes its own while it runs: only for the account an omp session uses, only while that session has a `google-antigravity` model selected or has used one, and never while no session uses the provider.
+- `OMP_ANTIGRAVITY_REFRESH=always` instead refreshes every stored account whenever omp asks, as for its other providers; usage and model lists stay current for all of them, but refreshing several accounts from one machine with no request behind them links those accounts and raises the ban risk.
 
 ## Configuration
 
@@ -49,7 +51,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 | `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files and the helper |
 | `OMP_ANTIGRAVITY_HELPER` | Run this helper build instead of the downloaded one |
 | `OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT` | System prompt size in characters above which project context moves to the first message (default 30000, `0` turns the move off) |
-| `OMP_ANTIGRAVITY_DISCOVERY_REFRESH` | `1` or `true`: fetch the account's model list from Google in omp sessions, refreshing an expired access token through omp first (default off: discovery sends nothing and the bundled or cached list stays) |
+| `OMP_ANTIGRAVITY_REFRESH` | When access tokens are refreshed: `session` (default) 5 minutes before they expire, for the account an omp session uses while it uses the provider, with its model list fetched at session start and every 6 minutes; `always` whenever omp asks, for every stored account, in and outside sessions; `off` only when a chat request needs a fresh token |
 | `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version |
 | `ANTIGRAVITY_PROJECT_ID` | Use a specific Google Cloud project |
 

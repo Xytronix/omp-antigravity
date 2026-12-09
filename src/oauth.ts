@@ -18,6 +18,8 @@ import { type } from "@oh-my-pi/omptype";
 import { getAntigravityHeaders } from "./client-identity";
 import { googleFetch } from "./google-http";
 import { PROVIDER_ID, PROVIDER_NAME, SUPPORTED_ROUTES } from "./constants";
+import { providerCooldowns } from "./cooldown";
+import { refreshMode } from "./refresh-mode";
 import { extractGoogleValidationUrl, formatGoogleValidationRequiredMessage } from "./validation";
 
 /** Stored credential: the host's OAuth credential plus the account's reported Cloud Code Assist tier. */
@@ -44,7 +46,11 @@ const SCOPES = [
 const CALLBACK_PORT = 51121;
 const CALLBACK_PATH = "/oauth-callback";
 const CALLBACK_HOSTNAME = "127.0.0.1";
-/** Access tokens are treated as expired this long before Google's `expires_in`. */
+/**
+ * Access tokens are stored as expiring this long before Google's `expires_in`:
+ * agy 1.5.26 treats its token as expired 5 minutes early and refreshes it at
+ * the next use, so the stored expiry is the moment agy would refresh.
+ */
 const EXPIRY_SKEW_MS = 300_000;
 
 /** The login warning with the recommended routes, asked as a yes/no acknowledgement before any auth URL. */
@@ -492,13 +498,18 @@ export async function loginAntigravity(callbacks: OAuthLoginCallbacks): Promise<
 const ON_USE_REFRESH_SKEW_MS = 60_000;
 
 /**
- * Whether a refresh request should leave the credential as it is (refresh only
- * on use). A usage probe never refreshes, and a proactive refresh of a token
- * still valid beyond the host's on-use window is the auth broker's background
- * sweep, which would otherwise refresh every pooled account from one host with
- * no request behind it. Auth recovery (a 401) always refreshes.
+ * Whether a refresh the host asks for should leave the credential as it is.
+ * The cooldown latch holds back every request to Google, token refreshes
+ * included. With `OMP_ANTIGRAVITY_REFRESH=always` every other refresh goes
+ * through, as for omp's other OAuth providers. Otherwise a usage probe never
+ * refreshes, and a proactive refresh of a token still valid beyond the host's
+ * on-use window is the auth broker's background sweep, which would refresh
+ * every pooled account from one host with no request behind it. Auth recovery
+ * (a 401) always refreshes.
  */
 export function refreshNotNeeded(credentials: OAuthCredentials, reason: string | undefined, nowMs = Date.now()): boolean {
+	if (providerCooldowns.isCooling(PROVIDER_ID)) return true;
+	if (refreshMode() === "always") return false;
 	if (reason === "usage-probe") return true;
 	return reason === undefined && credentials.expires - nowMs > ON_USE_REFRESH_SKEW_MS;
 }

@@ -19,6 +19,7 @@ import {
 	recordGoogleRequests,
 	sseResponse,
 	useTempStateDir,
+	withEnv,
 } from "./helpers";
 
 let stateDir = "";
@@ -372,13 +373,37 @@ describe("oauth", () => {
 		expect(refreshed.expires).toBeLessThan(Date.now() + 3_600_000);
 	});
 
-	it("refreshes only on use: never for a usage probe or a sweep of a still-valid token, always for auth recovery", () => {
+	it("refreshes only on use by default and with off: never for a usage probe or a sweep of a still-valid token, always for auth recovery", async () => {
 		const now = 1_000_000;
 		const credentials = (msLeft: number) => ({ access: "a", refresh: "r", expires: now + msLeft });
-		expect(refreshNotNeeded(credentials(5 * 60_000), undefined, now)).toBe(true);
-		expect(refreshNotNeeded(credentials(30_000), undefined, now)).toBe(false);
-		expect(refreshNotNeeded(credentials(-1), "usage-probe", now)).toBe(true);
-		expect(refreshNotNeeded(credentials(5 * 60_000), "auth-recovery", now)).toBe(false);
+		for (const mode of [undefined, "session", "off"]) {
+			await withEnv({ OMP_ANTIGRAVITY_REFRESH: mode }, async () => {
+				expect(refreshNotNeeded(credentials(5 * 60_000), undefined, now)).toBe(true);
+				expect(refreshNotNeeded(credentials(30_000), undefined, now)).toBe(false);
+				expect(refreshNotNeeded(credentials(-1), "usage-probe", now)).toBe(true);
+				expect(refreshNotNeeded(credentials(5 * 60_000), "auth-recovery", now)).toBe(false);
+			});
+		}
+	});
+
+	it("with always, refreshes whenever omp asks, usage probes and background sweeps included", async () => {
+		const now = 1_000_000;
+		const credentials = (msLeft: number) => ({ access: "a", refresh: "r", expires: now + msLeft });
+		await withEnv({ OMP_ANTIGRAVITY_REFRESH: "always" }, async () => {
+			expect(refreshNotNeeded(credentials(5 * 60_000), undefined, now)).toBe(false);
+			expect(refreshNotNeeded(credentials(30_000), "usage-probe", now)).toBe(false);
+		});
+	});
+
+	it("refreshes nothing while the provider is paused, in every mode", async () => {
+		new ProviderCooldowns().trip(PROVIDER_ID, "refusal");
+		const expired = { access: "a", refresh: "r", expires: 0 };
+		for (const mode of ["session", "always", "off"]) {
+			await withEnv({ OMP_ANTIGRAVITY_REFRESH: mode }, async () => {
+				expect(refreshNotNeeded(expired, undefined)).toBe(true);
+				expect(refreshNotNeeded(expired, "auth-recovery")).toBe(true);
+			});
+		}
 	});
 
 	it("reports the token endpoint's refusal code", async () => {

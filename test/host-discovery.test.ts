@@ -3,9 +3,9 @@
  * stored credential. omp 19.4.9 peeks the key without the provider's
  * `getApiKey`, so discovery gets the bare stored access token: one inside the
  * host's on-use refresh window arrives as stored, an expired one does not
- * arrive at all. By default neither sends a request. With
- * OMP_ANTIGRAVITY_DISCOVERY_REFRESH the stored login comes from the session's
- * credential store, and the requests go through the real helper
+ * arrive at all. In a session that does not use the provider neither sends a
+ * request. With OMP_ANTIGRAVITY_REFRESH=always the stored login comes from the
+ * session's credential store, and the requests go through the real helper
  * (scripts/build-helper.sh, or OMP_ANTIGRAVITY_HELPER) to a loopback server
  * that presents a test certificate for Google's hosts behind a loopback proxy.
  */
@@ -34,8 +34,8 @@ import {
 } from "./helpers";
 
 const SOURCE = "host-discovery-test";
-const OPT_IN = { OMP_ANTIGRAVITY_DISCOVERY_REFRESH: "1" };
-const DEFAULT = { OMP_ANTIGRAVITY_DISCOVERY_REFRESH: undefined };
+const ALWAYS = { OMP_ANTIGRAVITY_REFRESH: "always" };
+const DEFAULT = { OMP_ANTIGRAVITY_REFRESH: undefined };
 const ROSTER = JSON.stringify({ models: { "gemini-3.1-flash-lite": { displayName: "Gemini 3.1 Flash Lite (account roster)" } } });
 const TOKEN = JSON.stringify({ access_token: "refreshed-access", expires_in: 3599, token_type: "Bearer" });
 
@@ -176,9 +176,9 @@ describe("host catalog refresh", () => {
 		expect(calls).toEqual([]);
 	});
 
-	it("opted in, fetches the account roster through the helper with the stored login's project", async () => {
+	it("with always, fetches the account roster through the helper with the stored login's project", async () => {
 		const google = await loopbackGoogle();
-		const { authDb, calls, keys, rosters, state } = await withEnv(OPT_IN, () => refreshCatalog(10 * 60_000, google.fetch));
+		const { authDb, calls, keys, rosters, state } = await withEnv(ALWAYS, () => refreshCatalog(10 * 60_000, google.fetch));
 		expect(keys).toEqual(["stored-access"]);
 		expect(calls).toEqual([]);
 		expect(google.proxy.requests.map(requestLine)).toEqual(["CONNECT daily-cloudcode-pa.googleapis.com:443 HTTP/1.1"]);
@@ -191,11 +191,9 @@ describe("host catalog refresh", () => {
 		expect(await storedAccess(authDb)).toBe("stored-access");
 	});
 
-	it("opted in, refreshes an expired token once through the host, which stores it, then fetches with it", async () => {
+	it("with always, refreshes an expired token once through the host, which stores it, then fetches with it", async () => {
 		const google = await loopbackGoogle();
-		const { authDb, calls, keys, rosters, state } = await withEnv({ OMP_ANTIGRAVITY_DISCOVERY_REFRESH: "true" }, () =>
-			refreshCatalog(-60_000, google.fetch),
-		);
+		const { authDb, calls, keys, rosters, state } = await withEnv(ALWAYS, () => refreshCatalog(-60_000, google.fetch));
 		expect(keys).toEqual([undefined]);
 		expect(calls).toEqual([]);
 		expect(google.server.requests.map(requestLine)).toEqual([
@@ -210,9 +208,9 @@ describe("host catalog refresh", () => {
 		expect(await storedAccess(authDb)).toBe("refreshed-access");
 	});
 
-	it("opted in, sends nothing, not even a token refresh, while the provider is paused", async () => {
+	it("with always, sends nothing, not even a token refresh, while the provider is paused", async () => {
 		new ProviderCooldowns().trip(PROVIDER_ID, "refusal");
-		const { authDb, calls, keys, state } = await withEnv(OPT_IN, () => refreshCatalog(-60_000));
+		const { authDb, calls, keys, state } = await withEnv(ALWAYS, () => refreshCatalog(-60_000));
 		expect(keys).toEqual([undefined]);
 		expect(calls).toEqual([]);
 		expect(state?.error).toContain("paused");

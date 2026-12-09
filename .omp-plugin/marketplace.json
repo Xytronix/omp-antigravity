@@ -8,7 +8,7 @@
 		{
 			"name": "omp-antigravity",
 			"description": "EXPERIMENTAL, ban risk: google-antigravity provider (OAuth login, chat, discovery, usage, image generation)",
-			"version": "0.1.6",
+			"version": "0.1.7",
 			"source": "./"
 		}
 	]

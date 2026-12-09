@@ -1,5 +1,4 @@
 /** The `registerProvider` call for google-antigravity. */
-import type { AuthStorage } from "@oh-my-pi/pi-ai";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { ANTIGRAVITY_DAILY_ENDPOINT, BAN_RISK_NOTICE, PROVIDER_API, PROVIDER_ID, PROVIDER_NAME } from "./constants";
 import { generateAntigravityImage } from "./images";
@@ -7,6 +6,7 @@ import { STATIC_ROWS, toModelConfig } from "./models/catalog";
 import { fetchAntigravityModels } from "./models/discovery";
 import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
 import { antigravityApiKey, loginAntigravity, refreshAntigravityToken, refreshNotNeeded } from "./oauth";
+import { SessionRefresh } from "./session-refresh";
 import { streamSimpleAntigravity } from "./transport/stream-simple";
 import { antigravityUsageProvider } from "./usage";
 
@@ -26,20 +26,25 @@ let noticeShown = false;
 
 export function registerAntigravityProvider(pi: ExtensionAPI): void {
 	pi.logger.warn(BAN_RISK_NOTICE);
-	// omp hands discovery no handle on its credential store; every session context carries one.
-	let hostAuth: AuthStorage | undefined;
+	// The account the session uses, kept fresh as agy keeps its own while it runs.
+	const session = new SessionRefresh();
 	pi.on("session_start", (_event, ctx) => {
-		hostAuth = ctx.modelRegistry.authStorage;
+		session.start(ctx);
 		if (noticeShown || !ctx.hasUI) return;
 		noticeShown = true;
 		ctx.ui.notify(BAN_RISK_NOTICE, "warning");
 	});
+	pi.on("session_switch", (_event, ctx) => session.start(ctx));
+	pi.on("session_shutdown", () => session.stop());
 	pi.registerProvider(PROVIDER_ID, {
 		api: PROVIDER_API,
 		baseUrl: ANTIGRAVITY_DAILY_ENDPOINT,
-		streamSimple: streamSimpleAntigravity,
+		streamSimple: (model, context, options) => {
+			session.used(typeof options?.apiKey === "string" ? options.apiKey : undefined);
+			return streamSimpleAntigravity(model, context, options);
+		},
 		models: STATIC_ROWS.map(toModelConfig),
-		fetchDynamicModels: apiKey => fetchAntigravityModels(apiKey, { hostAuth }),
+		fetchDynamicModels: apiKey => fetchAntigravityModels(apiKey, { session }),
 		usage: antigravityUsageProvider,
 		generateImage: generateAntigravityImage,
 		rules: ANTIGRAVITY_RULES,

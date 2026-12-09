@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.7
+
+- Access tokens are now refreshed automatically, as Google's agy CLI refreshes its own while it runs: while an omp session has a `google-antigravity` model selected or has used one, the account that session uses is refreshed 5 minutes before Google's expiry, idle or not, and its model list is fetched at session start and every 6 minutes. Nothing is sent for other stored accounts, after the session ends, or while no session uses the provider.
+- Model discovery in a session that uses the provider uses that session's login, project and tier included.
+- `OMP_ANTIGRAVITY_REFRESH` chooses when tokens are refreshed: `session` (the default above), `always` (as omp's other OAuth providers: every stored account whenever omp asks, usage display and model discovery included, at a higher ban risk) or `off` (only when a chat request needs a fresh token). It replaces `OMP_ANTIGRAVITY_DISCOVERY_REFRESH`.
+- No token is refreshed while the provider is paused after a refused request.
+
 ## 0.1.6
 
 - Every request to Google (sign-in, token refresh, account email lookup, chat, model discovery, usage, image generation and the client version check) is now sent by a small helper program that uses Go's HTTP client configured as Google's agy CLI configures its own. On the wire these requests match agy's: the same TLS handshake, HTTP version, headers in the same order, form field order, userinfo endpoint, and reused connections.
