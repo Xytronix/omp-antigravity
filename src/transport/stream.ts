@@ -78,7 +78,7 @@ import { googleFetch } from "../google-http";
 import { isTierVariantWireId, type ModelTraits, modelTraits } from "../models/catalog";
 import { accountProfiles, routingFor, sharedProfiles } from "../models/wire-state";
 import { scrubDescriptions, scrubMessages, scrubSystemBlock } from "../prompt-hygiene";
-import { moveOversizedSystemContext, reportSystemContextMove } from "../system-context";
+import { moveSystemContext, reportSystemContextMove } from "../system-context";
 import { extractGoogleValidationUrl, formatGoogleValidationRequiredMessage } from "../validation";
 import { normalizeSchemaForCCA, normalizeSchemaForGoogle } from "./schema/normalize";
 import { GoogleTextBlocks } from "./text-blocks";
@@ -1417,12 +1417,17 @@ export function buildRequest(
 		googleWireModel(model, traits),
 		withScrubbedHistory(withoutUnsignedThinking(context, model, traits)),
 	);
-	// An oversized system instruction draws the bare 429 too: its context
-	// sections go to the first user turn instead.
-	const contextMove = moveOversizedSystemContext(systemPrompts, contents);
+	// Cloud Code Assist matches its refusal fingerprints against the
+	// systemInstruction field alone: the prompt it refuses there passes
+	// unchanged as first-turn user content. The whole system prompt goes to
+	// the start of the first user turn instead, and no systemInstruction is
+	// sent; without a user turn it stays the system instruction.
+	let contextMoveSize = 0;
+	const contextMove = moveSystemContext(systemPrompts, contents);
 	if (contextMove) {
-		systemPrompts = contextMove.systemBlocks;
-		contents = contextMove.contents;
+		contextMoveSize = systemPrompts.reduce((sum, block) => sum + block.length, 0);
+		systemPrompts = [];
+		contents = contextMove;
 	}
 	const generationConfig: CloudCodeAssistRequest["request"]["generationConfig"] = {};
 	if (options.temperature !== undefined) {
@@ -1570,7 +1575,7 @@ export function buildRequest(
 		request.generationConfig = generationConfig;
 	}
 	request.sessionId = envelope.sessionId;
-	if (contextMove) reportSystemContextMove(options.sessionId ?? envelope.sessionId, contextMove);
+	if (contextMove) reportSystemContextMove(options.sessionId ?? envelope.sessionId, contextMoveSize);
 	const enabledCreditTypes = getAntigravityEnabledCreditTypes(userTier);
 	// Field by field against the captured agy 1.5.26 envelope: `project`,
 	// `requestId`, `request` (labels incl. `trajectory_source`, sessionId,

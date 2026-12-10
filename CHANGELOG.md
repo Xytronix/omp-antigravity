@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- The whole system prompt is now sent as context at the start of the first user message, and no system instruction is sent. Google matches the wording behind its bare 429 refusals only in the system instruction, and refused omp's system prompt there at any size while the same text passes in a message. Saved sessions are unchanged.
+- `OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT` is removed: the size-based move of the project context it controlled is replaced by the above.
+
 ## 0.1.7
 
 - Access tokens are now refreshed automatically, as Google's agy CLI refreshes its own while it runs: while an omp session has a `google-antigravity` model selected or has used one, the account that session uses is refreshed 5 minutes before Google's expiry, idle or not, and its model list is fetched at session start and every 6 minutes. Nothing is sent for other stored accounts, after the session ends, or while no session uses the provider.

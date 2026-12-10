@@ -7,7 +7,7 @@ import { setGoogleFetchForTesting } from "../src/google-http";
 import { missingHostExports } from "../src/host-compat";
 import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded, withUserinfoEmail } from "../src/oauth";
 import { FINGERPRINT_PATTERNS, scrubDescriptions, scrubPromptText, scrubSystemBlock } from "../src/prompt-hygiene";
-import { moveOversizedSystemContext } from "../src/system-context";
+import { moveSystemContext } from "../src/system-context";
 import { streamSimpleAntigravity } from "../src/transport/stream-simple";
 import { fetchAntigravityUsage } from "../src/usage";
 import {
@@ -78,11 +78,11 @@ describe("prompt hygiene", () => {
 			{ apiKey: apiKey(), reasoning: "low" as never },
 		).result();
 		const body = calls[0]!.body as Record<string, any>;
-		expect(body.request.systemInstruction.parts.map((part: { text: string }) => part.text)).toEqual([
-			"# Engineering\nUse `omp://` URLs and `omp login`.",
-			"Project rules: keep tests green.",
-		]);
-		const system = JSON.stringify(body.request.systemInstruction);
+		expect(body.request.systemInstruction).toBeUndefined();
+		const system = body.request.contents[0].parts[0].text as string;
+		expect(system).toBe(
+			"<system-context>\n# Engineering\nUse `omp://` URLs and `omp login`.\n\nProject rules: keep tests green.\n</system-context>",
+		);
 		expect(system).not.toMatch(/You are /);
 		expect(system).not.toMatch(/antigravity|\bagy\b/i);
 	});
@@ -246,15 +246,14 @@ describe("request shape", () => {
 	});
 });
 
-describe("oversized system instruction", () => {
+describe("system prompt delivery", () => {
 	// The shape omp 19.4.9 sends: the core template (with the skills list),
 	// eval tool guidance, then the project block.
-	const core = `# Engineering\nCore rules.\n${"x".repeat(20_000)}\n\nMatching skill → MUST read skill://<name> first.\n<skills>\n- demo: Demo skill.\n</skills>\n\n# Tool Inventory\nread, bash`;
+	const core = `# Engineering\nCore rules.\n${"x".repeat(20_000)}\n\n<skills>\n- demo: Demo skill.\n</skills>\n\n# Tool Inventory\nread, bash`;
 	const toolGuidance = "When committing, use the eval `commit` namespace.";
-	const projectContext = `<project-context>\n<workstation>\n- Host: test\n</workstation>\n\n<repo-rules>\n<file path="AGENTS.md">\n${"y".repeat(15_000)}\n</file>\n</repo-rules>\n</project-context>`;
-	const critical = "<critical>\n- Each response MUST advance the task.\n</critical>";
-	const projectBlock = `${projectContext}\n\n${critical}`;
+	const projectBlock = `<project-context>\n<workstation>\n- Host: test\n</workstation>\n</project-context>\n\n<critical>\n- Each response MUST advance the task.\n</critical>`;
 	const systemPrompt = [core, toolGuidance, projectBlock];
+	const delivered = `<system-context>\n${core}\n\n${toolGuidance}\n\n${projectBlock}\n</system-context>`;
 	const reply = {
 		role: "assistant",
 		api: "google-antigravity-ext",
@@ -272,60 +271,34 @@ describe("oversized system instruction", () => {
 			{ systemPrompt: system, messages: messages as never },
 			{ apiKey: apiKey(), reasoning: "low" as never },
 		).result();
-		const request = (calls[0]!.body as Record<string, any>).request;
-		return {
-			system: request.systemInstruction.parts.map((part: { text: string }) => part.text) as string[],
-			contents: request.contents as { role: string; parts: { text?: string }[] }[],
+		return (calls[0]!.body as Record<string, any>).request as {
+			systemInstruction?: { parts: { text: string }[] };
+			contents: { role: string; parts: { text?: string }[] }[];
 		};
 	};
 
-	it("moves the project context to the start of the first user turn, the same way on every request", async () => {
+	it("sends the whole system prompt at the start of the first user turn and no system instruction, the same way on every request", async () => {
 		const messages = [{ role: "user", content: "hi", timestamp: 1 }];
 		const stored = structuredClone(messages);
 		const first = await send(systemPrompt, messages);
-		expect(first.system.join("").length).toBeLessThanOrEqual(30_000);
-		expect(first.system).toEqual([core, toolGuidance, critical]);
-		expect(first.contents[0]!.parts).toEqual([{ text: projectContext }, { text: "hi" }]);
-		expect(JSON.stringify(first.contents).split("<project-context>").length - 1).toBe(1);
+		expect(first.systemInstruction).toBeUndefined();
+		expect(first.contents[0]!.parts).toEqual([{ text: delivered }, { text: "hi" }]);
 		expect(messages).toEqual(stored);
 		const second = await send(systemPrompt, [...messages, reply, { role: "user", content: "and now?", timestamp: 3 }]);
-		expect(second.system).toEqual(first.system);
+		expect(second.systemInstruction).toBeUndefined();
 		expect(second.contents[0]).toEqual(first.contents[0]!);
-		expect(JSON.stringify(second.contents).split("<project-context>").length - 1).toBe(1);
+		expect(JSON.stringify(second.contents).split("<system-context>").length - 1).toBe(1);
+		expect(second.contents.at(-1)!.parts).toEqual([{ text: "and now?" }]);
 	});
 
-	it("leaves a system instruction within the limit, or with the limit off, as it is", async () => {
-		const small = [core, toolGuidance, `<project-context>\n- Host: test\n</project-context>`];
-		const within = await send(small, [{ role: "user", content: "hi", timestamp: 1 }]);
-		expect(within.system).toEqual(small);
-		expect(within.contents[0]!.parts).toEqual([{ text: "hi" }]);
-		process.env.OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT = "0";
-		try {
-			const off = await send(systemPrompt, [{ role: "user", content: "hi", timestamp: 1 }]);
-			expect(off.system).toEqual(systemPrompt);
-			expect(off.contents[0]!.parts).toEqual([{ text: "hi" }]);
-		} finally {
-			delete process.env.OMP_ANTIGRAVITY_SYSTEM_PROMPT_LIMIT;
-		}
-	});
-
-	it("moves appended blocks and the skills list only as far as needed, and nothing when that cannot fit", () => {
+	it("keeps the system instruction when no user turn exists, and adds nothing without a system prompt", () => {
+		const toolResultsOnly = [{ role: "user", parts: [{ functionResponse: { name: "read", response: {} } }] }];
+		expect(moveSystemContext(systemPrompt, toolResultsOnly as never)).toBeUndefined();
+		expect(moveSystemContext(systemPrompt, [])).toBeUndefined();
 		const contents = [{ role: "user", parts: [{ text: "hi" }] }];
-		const appended = "z".repeat(1_000);
-		const blocks = [core, toolGuidance, projectBlock, appended];
-		// Moving the project context and the appended block leaves the core plus
-		// the critical block: one character over this limit.
-		const tight = moveOversizedSystemContext(blocks, contents, core.length + toolGuidance.length + critical.length - 1);
-		expect(tight?.systemBlocks.join("\n")).not.toContain("<skills>");
-		expect(tight?.systemBlocks.join("\n")).toContain("# Tool Inventory");
-		expect(tight?.contents[0]!.parts![0]!.text).toBe(
-			`<skills>\n- demo: Demo skill.\n</skills>\n\n${projectContext}\n\n<system-context>\n${appended}\n</system-context>`,
-		);
-		const loose = moveOversizedSystemContext(blocks, contents, 30_000);
-		expect(loose?.systemBlocks).toEqual([core, toolGuidance, critical]);
-		expect(moveOversizedSystemContext(blocks, contents, 1_000)).toBeUndefined();
-		const already = [{ role: "user", parts: [{ text: projectContext }, { text: "hi" }] }];
-		expect(moveOversizedSystemContext([core, toolGuidance, projectBlock], already, 30_000)?.contents).toEqual(already);
+		expect(moveSystemContext(["  ", ""], contents)).toBeUndefined();
+		const already = [{ role: "user", parts: [{ text: delivered }, { text: "hi" }] }];
+		expect(moveSystemContext(systemPrompt, already)).toEqual(already);
 	});
 });
 
