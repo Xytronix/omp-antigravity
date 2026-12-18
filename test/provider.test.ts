@@ -502,3 +502,45 @@ describe("host compatibility guard", () => {
 		expect(missingHostExports([["host-module", { present: 1 }, ["present", "gone"]]])).toEqual(["host-module#gone"]);
 	});
 });
+
+describe("omp 19.8.2 transport compatibility", () => {
+	it("heals leaked thinking markup from visible text", async () => {
+		recordGoogleRequests(() =>
+			sseResponse([
+				{
+					response: {
+						candidates: [
+							{
+								content: { role: "model", parts: [{ text: "<think>plan</think>answer" }] },
+								finishReason: "STOP",
+							},
+						],
+						usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 2 },
+					},
+				},
+			]),
+		);
+		const result = await streamSimpleAntigravity(
+			antigravityModel("gemini-3.1-pro"),
+			{ messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+			{ apiKey: apiKey(), reasoning: "low" as never },
+		).result();
+		expect(result.stopReason).toBe("stop");
+		expect(result.content).toMatchObject([
+			{ type: "thinking", thinking: "plan" },
+			{ type: "text", text: "answer" },
+		]);
+	});
+
+	it("unwraps PreparedAnthropicImageContext on Claude models", async () => {
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
+		const result = await streamSimpleAntigravity(
+			antigravityModel("claude-opus-4-6"),
+			{ messages: [{ role: "user", content: "hi", timestamp: 1 }] },
+			{ apiKey: apiKey(), reasoning: "low" as never },
+		).result();
+		expect(result.stopReason).toBe("stop");
+		const contents = (calls[0]!.body as Record<string, any>).request.contents as Array<{ role: string; parts: Array<{ text?: string }> }>;
+		expect(contents[0]?.parts).toEqual([{ text: "hi" }]);
+	});
+});
