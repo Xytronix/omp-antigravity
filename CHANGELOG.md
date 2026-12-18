@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.14
+
+- The extension loads again in the compiled omp binary installed from the plugin marketplace, where 0.1.12 and 0.1.13 failed with "Cannot find package '@oh-my-pi/pi-ai'". It still loads when omp runs from source on Bun 1.5.
+- The helper builds are unchanged.
+
 ## 0.1.13
 
 - Gemini Helium is one model with Low, Medium, High and Extra High effort, priced as Google lists it ($1.50 input, $7.50 output per 1M tokens), instead of six separate unpriced entries.

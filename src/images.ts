@@ -6,7 +6,6 @@
  * provider cooldown. Requests go straight to Google's daily Cloud Code Assist
  * host, with no failover host.
  */
-import { withAuth } from "@oh-my-pi/pi-ai/auth-retry";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "@oh-my-pi/pi-ai/images";
 import { mapGoogleUsage } from "@oh-my-pi/pi-ai/providers/google-shared";
@@ -25,6 +24,7 @@ import { providerCooldowns } from "./cooldown";
 import { parseAntigravityCredentials } from "./credentials";
 import { cloudCodeAssistError } from "./errors";
 import { googleFetch } from "./google-http";
+import { hostRoot } from "./host-root";
 import { fetchAntigravityDiscoveryResponse } from "./models/discovery";
 import { routingFor } from "./models/wire-state";
 
@@ -134,7 +134,7 @@ export async function generateAntigravityImage(
 	request: ImageGenerationRequest,
 	options: ImageGenerationOptions,
 ): Promise<ImageGenerationResult> {
-	const response = await withAuth(
+	const response = await hostRoot.withAuth(
 		options.apiKey,
 		async rawKey => {
 			providerCooldowns.assertReady(PROVIDER_ID);

@@ -5,7 +5,6 @@
  * families, the wire SKU; thinking-off explicitly suppresses thinking on models
  * whose server default would otherwise think and bill.
  */
-import { mapGoogleToolChoice, standardEffort } from "@oh-my-pi/pi-ai/stream";
 import type { Api, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
 import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
@@ -16,6 +15,7 @@ import {
 	requireSupportedEffort,
 	resolveWireModelId,
 } from "@oh-my-pi/pi-catalog/model-thinking";
+import { hostRoot } from "../host-root";
 import { modelTraits } from "../models/catalog";
 import { routingFor } from "../models/wire-state";
 import { type GoogleGeminiCliOptions, streamAntigravity } from "./stream";
@@ -59,14 +59,14 @@ export function mapAntigravityOptions(hostModel: Model<Api>, options: SimpleStre
 		...(traits.supportsSamplingParams ? {} : { temperature: undefined, topP: undefined, topK: undefined, presencePenalty: undefined }),
 		apiKey: typeof options.apiKey === "string" ? options.apiKey : undefined,
 		maxTokens: options.maxTokens ?? model.maxTokens ?? undefined,
-		toolChoice: mapGoogleToolChoice(options.toolChoice),
+		toolChoice: hostRoot.mapGoogleToolChoice(options.toolChoice),
 	};
 	const disabled = options.disableReasoning === true || options.forceReasoningOff === true;
 	const reasoning =
 		options.reasoning ?? (!disabled && model.thinking?.requiresEffort ? defaultSupportedEffort(model) : undefined);
 	if (reasoning && model.reasoning && !disabled) {
 		// Persistent is an opt-in mode, not a thinking depth; no Antigravity model declares it.
-		const effort = standardEffort(requireSupportedEffort(model, reasoning as Effort));
+		const effort = hostRoot.standardEffort(requireSupportedEffort(model, reasoning as Effort));
 		if (model.thinking?.mode === "google-level") {
 			return {
 				...base,
