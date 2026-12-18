@@ -9,7 +9,10 @@
  * implementation is imported only after these checks, so such a host never
  * evaluates it.
  */
-import { getProviderDefinition } from "@oh-my-pi/pi-ai";
+// Host internals are imported by subpath, never from the `@oh-my-pi/pi-ai` root:
+// omp serves the bare root to extensions through a legacy compatibility shim,
+// which fails to load under Bun 1.5.
+import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry/registry";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { MIN_OMP_VERSION, PROVIDER_ID, TESTED_OMP_VERSION } from "./constants";
 

@@ -6,7 +6,7 @@
  * provider cooldown. Requests go straight to Google's daily Cloud Code Assist
  * host, with no failover host.
  */
-import { withAuth } from "@oh-my-pi/pi-ai";
+import { withAuth } from "@oh-my-pi/pi-ai/auth-retry";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "@oh-my-pi/pi-ai/images";
 import { mapGoogleUsage } from "@oh-my-pi/pi-ai/providers/google-shared";

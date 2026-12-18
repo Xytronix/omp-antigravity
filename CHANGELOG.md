@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.12
+
+- The extension also loads when omp runs on Bun 1.5, where 0.1.11 failed with "Export named 'streamSimple' not found".
+- The helper builds are unchanged.
+
 ## 0.1.11
 
 - Works with omp 19.8.2, which is now the minimum. On 19.8.2 the extension no longer refuses to load with "this omp lacks @oh-my-pi/pi-ai/utils/stream-markup-healing#StreamMarkupHealing".

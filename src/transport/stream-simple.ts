@@ -5,7 +5,7 @@
  * families, the wire SKU; thinking-off explicitly suppresses thinking on models
  * whose server default would otherwise think and bill.
  */
-import { mapGoogleToolChoice, standardEffort } from "@oh-my-pi/pi-ai";
+import { mapGoogleToolChoice, standardEffort } from "@oh-my-pi/pi-ai/stream";
 import type { Api, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
 import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";

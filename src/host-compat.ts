@@ -10,7 +10,7 @@
  * refused by version.
  */
 import * as omptype from "@oh-my-pi/omptype";
-import * as piAi from "@oh-my-pi/pi-ai";
+import * as authRetry from "@oh-my-pi/pi-ai/auth-retry";
 import * as dialect from "@oh-my-pi/pi-ai/dialect";
 import * as aiError from "@oh-my-pi/pi-ai/error";
 import * as callbackServer from "@oh-my-pi/pi-ai/oauth/callback-server";
@@ -19,6 +19,8 @@ import * as anthropicImages from "@oh-my-pi/pi-ai/providers/anthropic-images";
 import * as googleShared from "@oh-my-pi/pi-ai/providers/google-shared";
 import * as inferenceHeaders from "@oh-my-pi/pi-ai/providers/inference-headers";
 import * as transformMessages from "@oh-my-pi/pi-ai/providers/transform-messages";
+import * as providerRegistry from "@oh-my-pi/pi-ai/registry/registry";
+import * as piAiStream from "@oh-my-pi/pi-ai/stream";
 import * as abort from "@oh-my-pi/pi-ai/utils/abort";
 import * as eventStream from "@oh-my-pi/pi-ai/utils/event-stream";
 import * as idleIterator from "@oh-my-pi/pi-ai/utils/idle-iterator";
@@ -44,7 +46,7 @@ export type HostRequirement = readonly [specifier: string, module: object, names
 
 export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 	["@oh-my-pi/omptype", omptype, ["type", "parseLocalRefPointer"]],
-	["@oh-my-pi/pi-ai", piAi, ["getProviderDefinition", "mapGoogleToolChoice", "standardEffort", "withAuth"]],
+	["@oh-my-pi/pi-ai/auth-retry", authRetry, ["withAuth"]],
 	["@oh-my-pi/pi-ai/dialect", dialect, ["ThinkingInbandScanner"]],
 	[
 		"@oh-my-pi/pi-ai/error",
@@ -95,6 +97,8 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 	],
 	["@oh-my-pi/pi-ai/providers/inference-headers", inferenceHeaders, ["applyInferenceHeaders"]],
 	["@oh-my-pi/pi-ai/providers/transform-messages", transformMessages, ["redactSensitiveCredentials"]],
+	["@oh-my-pi/pi-ai/registry/registry", providerRegistry, ["getProviderDefinition"]],
+	["@oh-my-pi/pi-ai/stream", piAiStream, ["mapGoogleToolChoice", "standardEffort"]],
 	["@oh-my-pi/pi-ai/utils/abort", abort, ["raceWithSignal"]],
 	["@oh-my-pi/pi-ai/utils/event-stream", eventStream, ["AssistantMessageEventStream"]],
 	["@oh-my-pi/pi-ai/utils/idle-iterator", idleIterator, ["armPreResponseTimeout", "getStreamFirstEventTimeoutMs", "iterateWithIdleTimeout"]],
