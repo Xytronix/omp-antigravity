@@ -124,16 +124,23 @@ function revisionBelow(revision: string | undefined, bound: string): boolean {
 	return parsed !== undefined && limit !== undefined && compareRevision(parsed, limit) < 0;
 }
 
+/** Gemini ids that name no version, by the generation they belong to: Helium succeeds Gemini 4 Hydrogen. */
+const UNVERSIONED_GEMINI_REVISIONS: Readonly<Record<string, string>> = { "gemini-helium": "4" };
+
 export function modelTraits(modelId: string): ModelTraits {
 	const identity = classifyModel(PROVIDER_ID, modelId);
 	const isClaude = identity.class === "anthropic";
 	const isGemini = identity.class === "gemini";
-	const gemini3 = isGemini && identity.revision !== undefined && !revisionBelow(identity.revision, "3");
+	const logicalId = identity.logicalId ?? modelId;
+	const revision =
+		identity.revision ??
+		(isGemini && Object.hasOwn(UNVERSIONED_GEMINI_REVISIONS, logicalId) ? UNVERSIONED_GEMINI_REVISIONS[logicalId] : undefined);
+	const gemini3 = isGemini && revision !== undefined && !revisionBelow(revision, "3");
 	const flash = isGemini && identity.family === "flash";
 	return {
 		class: identity.class,
 		family: identity.family,
-		revision: identity.revision,
+		revision,
 		claudeToolMode: isClaude,
 		legacyParametersSchema: isClaude,
 		claudeThinkingBetaHeader: isClaude && revisionBelow(identity.revision, "5"),
@@ -182,7 +189,11 @@ export function fallbackThinking(modelId: string): ThinkingConfig {
 /** Ids every request to which answers with a retirement notice. */
 export const EXCLUDED_MODEL_IDS: Readonly<Record<string, true>> = { "gemini-3.5-flash": true, "gemini-3-flash": true };
 /** Roster ids that are image-generation SKUs listed beside chat models. */
-export const IMAGE_MODEL_IDS: Readonly<Record<string, true>> = { "gemini-3-pro-image": true, "gemini-3.1-flash-image": true };
+export const IMAGE_MODEL_IDS: Readonly<Record<string, true>> = {
+	"gemini-3-pro-image": true,
+	"gemini-3.1-flash-image": true,
+	"gemini-nano-banana-3": true,
+};
 
 /** Register-time shape of a row: image SKUs ride the Gemini image api (its kind), chat rows the extension api. */
 export function toModelConfig(row: StaticModelRow): AntigravityModelConfig {

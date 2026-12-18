@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.13
+
+- Gemini Helium is one model with Low, Medium, High and Extra High effort, priced as Google lists it ($1.50 input, $7.50 output per 1M tokens), instead of six separate unpriced entries.
+- Nano Banana 3 is listed as an image model.
+- Regression tests for the omp 19.8.2 stream and image changes, contributed by @nszceta (#1).
+- The helper builds are unchanged.
+
 ## 0.1.12
 
 - The extension also loads when omp runs on Bun 1.5, where 0.1.11 failed with "Export named 'streamSimple' not found".
@@ -10,6 +17,7 @@
 - Works with omp 19.8.2, which is now the minimum. On 19.8.2 the extension no longer refuses to load with "this omp lacks @oh-my-pi/pi-ai/utils/stream-markup-healing#StreamMarkupHealing".
 - An older omp gets one error line naming its version, and the provider is not registered.
 - Tool parameters carrying omp's `x-omp-path` annotation no longer reach Google, which rejects the unknown field.
+- Thanks to @nszceta, who sent the same port in #1.
 - The helper builds are unchanged.
 
 ## 0.1.10

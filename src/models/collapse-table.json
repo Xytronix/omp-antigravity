@@ -101,6 +101,34 @@
 			}
 		},
 		{
+			"id": "gemini-helium",
+			"name": "Gemini Helium",
+			"members": [
+				"gemini-helium-low",
+				"gemini-helium-medium",
+				"gemini-helium-high",
+				"gemini-helium-xhigh",
+				"gemini-helium-tiered-high",
+				"gemini-helium-tiered-xhigh"
+			],
+			"routing": {
+				"low": "gemini-helium-low",
+				"medium": "gemini-helium-medium",
+				"high": "gemini-helium-high",
+				"xhigh": "gemini-helium-xhigh"
+			},
+			"thinking": {
+				"mode": "google-level",
+				"efforts": [
+					"low",
+					"medium",
+					"high",
+					"xhigh"
+				],
+				"requiresEffort": true
+			}
+		},
+		{
 			"id": "gemini-3.5-flash",
 			"name": "Gemini 3.5 Flash",
 			"members": [

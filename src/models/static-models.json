@@ -699,6 +699,86 @@
 		}
 	},
 	{
+		"id": "gemini-helium",
+		"name": "Gemini Helium",
+		"reasoning": true,
+		"thinking": {
+			"effortRouting": {
+				"high": "gemini-helium-high",
+				"low": "gemini-helium-low",
+				"medium": "gemini-helium-medium",
+				"xhigh": "gemini-helium-xhigh"
+			},
+			"efforts": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			],
+			"mode": "google-level",
+			"requiresEffort": true
+		},
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 1.5,
+			"output": 7.5,
+			"cacheRead": 0.075,
+			"cacheWrite": 0
+		},
+		"contextWindow": 1048576,
+		"maxTokens": 262144,
+		"requestModelId": "gemini-helium-low",
+		"wireProfiles": {
+			"gemini-helium-high": {
+				"maxOutputTokens": 262144,
+				"modelEnum": "MODEL_PLACEHOLDER_M556",
+				"thinkingLevel": "HIGH"
+			},
+			"gemini-helium-low": {
+				"maxOutputTokens": 262144,
+				"modelEnum": "MODEL_PLACEHOLDER_M558",
+				"thinkingLevel": "LOW"
+			},
+			"gemini-helium-medium": {
+				"maxOutputTokens": 262144,
+				"modelEnum": "MODEL_PLACEHOLDER_M557",
+				"thinkingLevel": "MEDIUM"
+			},
+			"gemini-helium-xhigh": {
+				"maxOutputTokens": 262144,
+				"modelEnum": "MODEL_PLACEHOLDER_M559",
+				"thinkingLevel": "xhigh"
+			}
+		}
+	},
+	{
+		"id": "gemini-nano-banana-3",
+		"name": "Nano Banana 3",
+		"kind": "image",
+		"reasoning": false,
+		"input": [
+			"text",
+			"image"
+		],
+		"cost": {
+			"input": 1.5,
+			"output": 30,
+			"cacheRead": 0,
+			"cacheWrite": 0
+		},
+		"contextWindow": 131072,
+		"maxTokens": 65536,
+		"wireProfiles": {
+			"gemini-nano-banana-3": {
+				"maxOutputTokens": 65536,
+				"modelEnum": "MODEL_PLACEHOLDER_M470"
+			}
+		}
+	},
+	{
 		"id": "gpt-oss-120b",
 		"name": "GPT OSS 120B",
 		"reasoning": true,
