@@ -1,5 +1,5 @@
 /** The omp release this extension was built and tested against. */
-export const TESTED_OMP_VERSION = "19.4.9";
+export const TESTED_OMP_VERSION = "19.8.2";
 
 /** Provider id the extension registers; the same id omp's former built-in provider used. */
 export const PROVIDER_ID = "google-antigravity";

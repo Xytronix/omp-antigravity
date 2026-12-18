@@ -22,7 +22,7 @@ git clone https://github.com/Xytronix/omp-antigravity
 omp plugin install ./omp-antigravity
 ```
 
-Requires omp 19.4.9 or newer. If your omp already has a built-in `google-antigravity` provider, the extension stays inactive.
+Requires omp 19.8.2 or newer. If your omp already has a built-in `google-antigravity` provider, the extension stays inactive.
 
 On first use the extension downloads a small helper program from this repository's GitHub release and runs it only if its SHA-256 matches the one pinned in the extension; it sends the requests to Google the way Google's `agy` CLI does.
 

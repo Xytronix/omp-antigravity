@@ -52,7 +52,8 @@ import {
 } from "@oh-my-pi/pi-ai/utils/idle-iterator";
 import { notifyProviderResponse } from "@oh-my-pi/pi-ai/utils/provider-response";
 import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema/wire";
-import { StreamMarkupHealing, type StreamMarkupHealingEvent } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
+import type { InbandScanEvent } from "@oh-my-pi/pi-ai/dialect";
+import { MarkupHealingScanner } from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import { fetchWithRetry, readSseJson, type SseEventObserver } from "@oh-my-pi/pi-utils";
 import forcedToolDirective from "../../prompts/forced-tool.md" with { type: "text" };
@@ -635,7 +636,7 @@ export const streamAntigravity = (
 			// already within bounds hit the per-image cache and are not decoded.
 			const requestContext =
 				traits.maxImageDimension !== undefined || traits.maxImagePayloadBytes !== undefined
-					? await prepareAnthropicImageContext(context, withImageContract(model, traits))
+					? (await prepareAnthropicImageContext(context, withImageContract(model, traits))).context
 					: context;
 			// Multi-account discovery keys per-account request constants by this
 			// credential's identity; see `Model.accountAccess`.
@@ -767,7 +768,7 @@ export const streamAntigravity = (
 				const textBlocks = new GoogleTextBlocks(output, stream, ensureStarted);
 				const blocks = output.content;
 				const blockIndex = () => blocks.length - 1;
-				const visibleTextHealing = new StreamMarkupHealing({ pattern: "thinking" });
+				const visibleTextHealing = new MarkupHealingScanner();
 
 				// Reply text passes two holding stages before it reaches `textBlocks`: the
 				// planning-leak buffer (flash models) and markup healing. Anything that ends
@@ -778,22 +779,22 @@ export const streamAntigravity = (
 				let bufferedTextSignature: string | undefined;
 				let strippedPlanningLeak = false;
 
-				const emitHealingEvent = (event: StreamMarkupHealingEvent, thoughtSignature?: string): void => {
+				const emitHealingEvent = (event: InbandScanEvent, thoughtSignature?: string): void => {
 					if (event.type === "text") {
 						if (event.text) textBlocks.appendText(event.text, thoughtSignature);
-					} else if (event.type === "thinking") {
-						if (event.thinking) textBlocks.appendThinking(event.thinking);
+					} else if (event.type === "thinkingDelta") {
+						if (event.delta) textBlocks.appendThinking(event.delta);
 					}
 				};
 
 				const feedVisibleText = (delta: string, thoughtSignature?: string): void => {
-					for (const event of visibleTextHealing.feedEvents(delta)) {
+					for (const event of visibleTextHealing.feed(delta)) {
 						emitHealingEvent(event, thoughtSignature);
 					}
 				};
 
 				const flushVisibleText = (): void => {
-					for (const event of visibleTextHealing.flushEvents()) {
+					for (const event of visibleTextHealing.flush()) {
 						emitHealingEvent(event);
 					}
 				};

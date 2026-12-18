@@ -101,7 +101,7 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 	["@oh-my-pi/pi-ai/utils/schema/stamps", schemaStamps, ["enter", "epochNext", "exit", "once", "stamp"]],
 	["@oh-my-pi/pi-ai/utils/schema/types", schemaTypes, ["isJsonObject", "isJsonObjectEmpty"]],
 	["@oh-my-pi/pi-ai/utils/schema/wire", schemaWire, ["toolWireSchema"]],
-	["@oh-my-pi/pi-ai/utils/stream-markup-healing", markupHealing, ["StreamMarkupHealing"]],
+	["@oh-my-pi/pi-ai/utils/stream-markup-healing", markupHealing, ["MarkupHealingScanner"]],
 	["@oh-my-pi/pi-catalog/compat/collapse", collapse, ["collapseVariants"]],
 	["@oh-my-pi/pi-catalog/compat/revision", revision, ["compareRevision", "parseRevision", "revisionSatisfies"]],
 	["@oh-my-pi/pi-catalog/compat/taxonomy", taxonomy, ["classifyModel"]],

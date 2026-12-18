@@ -8,6 +8,7 @@
 import { mapGoogleToolChoice } from "@oh-my-pi/pi-ai";
 import type { Api, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
 import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
 import {
 	defaultSupportedEffort,
 	GOOGLE_THINKING_BUDGETS,
@@ -25,13 +26,24 @@ const OUTPUT_CAP_WHEN_UNKNOWN = 64_000;
 
 type Effort = Parameters<typeof requireSupportedEffort>[1];
 
+function toStandardEffort(effort: Effort): StandardEffort {
+	if (effort === ("persistent" as Effort)) {
+		throw new Error("Persistent reasoning is not supported on google-antigravity");
+	}
+	return effort as StandardEffort;
+}
+
 function maxTokensWithThinkingBudget(base: number | undefined, modelMax: number | null, budget: number): number {
 	const uncapped = base === undefined ? OUTPUT_CAP_WHEN_UNKNOWN : base + budget;
 	return Math.min(uncapped, modelMax ?? Number.POSITIVE_INFINITY);
 }
 
 /** Thinking spend that sizes Google's `maxOutputTokens` (Gemini counts thinking against it). */
-function thinkingHeadroom(model: Model<Api>, effort: Effort, custom?: SimpleStreamOptions["thinkingBudgets"]): number {
+function thinkingHeadroom(
+	model: Model<Api>,
+	effort: StandardEffort,
+	custom?: SimpleStreamOptions["thinkingBudgets"],
+): number {
 	const configured = custom?.[effort];
 	if (configured !== undefined && configured > 0) return configured;
 	const catalog = model.thinking?.effortBudgets?.[effort];
@@ -64,7 +76,7 @@ export function mapAntigravityOptions(hostModel: Model<Api>, options: SimpleStre
 	const reasoning =
 		options.reasoning ?? (!disabled && model.thinking?.requiresEffort ? defaultSupportedEffort(model) : undefined);
 	if (reasoning && model.reasoning && !disabled) {
-		const effort = requireSupportedEffort(model, reasoning as Effort);
+		const effort = toStandardEffort(requireSupportedEffort(model, reasoning as Effort));
 		if (model.thinking?.mode === "google-level") {
 			return {
 				...base,

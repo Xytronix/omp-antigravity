@@ -24,7 +24,7 @@ export interface StaticModelRow {
 	kind?: string;
 	reasoning: boolean;
 	thinking?: ThinkingConfig;
-	input: ("text" | "image")[];
+	input: Model["input"];
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
 	contextWindow: number;
 	maxTokens: number;
