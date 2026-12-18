@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- The offline fallback client versions are refreshed to the current releases: hub 2.41.3 and agy CLI 1.6.0. They apply only when the update manifest cannot be reached.
+
 ## 0.1.8
 
 - The whole system prompt is now sent as context at the start of the first user message, and no system instruction is sent. Google matches the wording behind its bare 429 refusals only in the system instruction, and refused omp's system prompt there at any size while the same text passes in a message. Saved sessions are unchanged.

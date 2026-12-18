@@ -154,7 +154,7 @@ describe("request shape", () => {
 		// The captured agy 1.5.26 header set, plus the Claude 4.x thinking beta; Go adds Accept-Encoding.
 		expect([...call.headers.keys()].sort()).toEqual(["anthropic-beta", "authorization", "content-type", "user-agent"]);
 		expect(call.headers.get("user-agent")).toMatch(
-			/^antigravity\/cli\/1\.5\.26 \(aidev_client; os_type=\w+; arch=\w+; cl=1038183979; auth_method=consumer\)$/,
+			/^antigravity\/cli\/1\.6\.0 \(aidev_client; os_type=\w+; arch=\w+; cl=1046865824; auth_method=consumer\)$/,
 		);
 		expect(Object.keys(body).sort()).toEqual(["model", "project", "request", "requestId", "userAgent"]);
 		expect(body.userAgent).toBe("antigravity");
@@ -187,7 +187,7 @@ describe("request shape", () => {
 			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), context, { apiKey: apiKey(), reasoning: "low" as never }).result();
 			const call = calls[0]!;
 			const body = call.body as Record<string, any>;
-			expect(call.headers.get("user-agent")).toMatch(/^antigravity\/hub\/1\.5\.26 \(aidev_client; os_type=\w+; arch=\w+; cl=1038497264\)$/);
+			expect(call.headers.get("user-agent")).toMatch(/^antigravity\/hub\/1\.6\.0 \(aidev_client; os_type=\w+; arch=\w+; cl=1047239238\)$/);
 			expect(call.headers.get("x-cloudaicompanion-trace-id")).toMatch(/^[0-9a-f]{32}$/);
 			expect(call.headers.get("x-aicode-request-id")).toBe(body.requestId);
 			expect(body.userAgent).toBe(call.headers.get("user-agent"));

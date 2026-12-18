@@ -15,7 +15,7 @@
  * no `X-Aicode-*`, no `x-cloudaicompanion-trace-id`, no `x-goog-api-client`.
  * `auth_method=consumer` is therefore sent by default for the CLI.
  *
- * Hub: the 2.39.0 language server embeds `changelist 1038497264`; its header
+ * Hub: the 2.41.3 language server embeds `changelist 1047239238`; its header
  * names (`X-Aicode-Request-Id`, `X-Aicode-Prompt-Id`, `X-Aicode-Trajectory-Id`,
  * `x-cloudaicompanion-trace-id`) come from static analysis and are sent only
  * for the hub subclient, which sends no `auth_method` unless configured.
@@ -43,10 +43,10 @@ export interface AntigravityModelWireProfile {
 	thinkingBudget?: number;
 }
 
-/** Offline fallback hub (IDE) release: the update manifest's latest on 2026-12-08. */
-export const DEFAULT_ANTIGRAVITY_VERSION = "2.39.0";
-/** Offline fallback agy CLI release: the 1.5.26 build whose User-Agent was captured. */
-export const DEFAULT_ANTIGRAVITY_CLI_VERSION = "1.5.26";
+/** Offline fallback hub (IDE) release: the update manifest's latest on 2026-12-18. */
+export const DEFAULT_ANTIGRAVITY_VERSION = "2.41.3";
+/** Offline fallback agy CLI release: the update manifest's latest on 2026-12-18. */
+export const DEFAULT_ANTIGRAVITY_CLI_VERSION = "1.6.0";
 
 const ANTIGRAVITY_HUB_MANIFEST_URL =
 	"https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml";
@@ -205,11 +205,11 @@ interface SubclientProfile {
 }
 
 const SUBCLIENTS: Readonly<Record<AntigravitySubclient, SubclientProfile>> = {
-	hub: { token: "antigravity/hub", defaultVersion: DEFAULT_ANTIGRAVITY_VERSION, defaultCl: "1038497264", lookup: hubVersionLookup },
+	hub: { token: "antigravity/hub", defaultVersion: DEFAULT_ANTIGRAVITY_VERSION, defaultCl: "1047239238", lookup: hubVersionLookup },
 	cli: {
 		token: "antigravity/cli",
 		defaultVersion: DEFAULT_ANTIGRAVITY_CLI_VERSION,
-		defaultCl: "1038183979",
+		defaultCl: "1046865824",
 		lookup: cliVersionLookup,
 	},
 };
