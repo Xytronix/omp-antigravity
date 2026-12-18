@@ -259,7 +259,7 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
 }
 
 /**
- * `fetchDynamicModels` for the provider. omp 19.4.9 peeks the key without the
+ * `fetchDynamicModels` for the provider. omp 19.8.2 peeks the key without the
  * provider's `getApiKey`, so discovery gets the bare stored access token, which
  * names no project, or nothing once that token expired.
  *

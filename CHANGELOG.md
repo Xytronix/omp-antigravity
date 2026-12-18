@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.11
+
+- Works with omp 19.8.2, which is now the minimum. On 19.8.2 the extension no longer refuses to load with "this omp lacks @oh-my-pi/pi-ai/utils/stream-markup-healing#StreamMarkupHealing".
+- An older omp gets one error line naming its version, and the provider is not registered.
+- Tool parameters carrying omp's `x-omp-path` annotation no longer reach Google, which rejects the unknown field.
+- The helper builds are unchanged.
+
 ## 0.1.10
 
 - The Go helper builds are attached to this release again, so the helper version matches the extension version. The builds are unchanged.

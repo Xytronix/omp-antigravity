@@ -5,9 +5,10 @@
  * families, the wire SKU; thinking-off explicitly suppresses thinking on models
  * whose server default would otherwise think and bill.
  */
-import { mapGoogleToolChoice } from "@oh-my-pi/pi-ai";
+import { mapGoogleToolChoice, standardEffort } from "@oh-my-pi/pi-ai";
 import type { Api, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
 import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
+import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
 import {
 	defaultSupportedEffort,
 	GOOGLE_THINKING_BUDGETS,
@@ -31,7 +32,7 @@ function maxTokensWithThinkingBudget(base: number | undefined, modelMax: number 
 }
 
 /** Thinking spend that sizes Google's `maxOutputTokens` (Gemini counts thinking against it). */
-function thinkingHeadroom(model: Model<Api>, effort: Effort, custom?: SimpleStreamOptions["thinkingBudgets"]): number {
+function thinkingHeadroom(model: Model<Api>, effort: StandardEffort, custom?: SimpleStreamOptions["thinkingBudgets"]): number {
 	const configured = custom?.[effort];
 	if (configured !== undefined && configured > 0) return configured;
 	const catalog = model.thinking?.effortBudgets?.[effort];
@@ -64,7 +65,8 @@ export function mapAntigravityOptions(hostModel: Model<Api>, options: SimpleStre
 	const reasoning =
 		options.reasoning ?? (!disabled && model.thinking?.requiresEffort ? defaultSupportedEffort(model) : undefined);
 	if (reasoning && model.reasoning && !disabled) {
-		const effort = requireSupportedEffort(model, reasoning as Effort);
+		// Persistent is an opt-in mode, not a thinking depth; no Antigravity model declares it.
+		const effort = standardEffort(requireSupportedEffort(model, reasoning as Effort));
 		if (model.thinking?.mode === "google-level") {
 			return {
 				...base,

@@ -3,14 +3,15 @@
  * Antigravity / Cloud Code Assist OAuth) on omp builds that no longer ship it.
  *
  * A host that ships a built-in `google-antigravity` provider (older omp builds)
- * keeps it: the extension logs one line and registers nothing. A host that
- * lacks one of the internals the provider calls gets one error line naming it
- * and no provider. The implementation is imported only after both checks, so
- * such a host never evaluates it.
+ * keeps it: the extension logs one line and registers nothing. A host older
+ * than the supported floor, or one that lacks one of the internals the
+ * provider calls, gets one error line saying so and no provider. The
+ * implementation is imported only after these checks, so such a host never
+ * evaluates it.
  */
 import { getProviderDefinition } from "@oh-my-pi/pi-ai";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { PROVIDER_ID, TESTED_OMP_VERSION } from "./constants";
+import { MIN_OMP_VERSION, PROVIDER_ID, TESTED_OMP_VERSION } from "./constants";
 
 const TESTED_WITH = `omp ${TESTED_OMP_VERSION}`;
 
@@ -23,16 +24,18 @@ export default async function antigravityExtension(pi: ExtensionAPI): Promise<vo
 		pi.logger.info(`omp-antigravity: the host has a built-in ${PROVIDER_ID} provider; the extension stays inactive`);
 		return;
 	}
-	let missing: string[];
+	let problem: string | undefined;
 	try {
-		missing = (await import("./host-compat")).missingHostExports();
+		const compat = await import("./host-compat");
+		const old = compat.hostBelowFloor();
+		const missing = compat.missingHostExports();
+		if (old !== undefined) problem = `this omp is ${old}, older than ${MIN_OMP_VERSION}`;
+		else if (missing.length > 0) problem = `this omp lacks ${missing.join(", ")}`;
 	} catch (error) {
-		missing = [describe(error)];
+		problem = `this omp lacks ${describe(error)}`;
 	}
-	if (missing.length > 0) {
-		pi.logger.error(
-			`omp-antigravity: this omp lacks ${missing.join(", ")} (tested with ${TESTED_WITH}); ${PROVIDER_ID} is not registered`,
-		);
+	if (problem !== undefined) {
+		pi.logger.error(`omp-antigravity: ${problem} (tested with ${TESTED_WITH}); ${PROVIDER_ID} is not registered`);
 		return;
 	}
 	try {

@@ -4,7 +4,7 @@ import { ProviderCooldowns } from "../src/cooldown";
 import { parseAntigravityCredentials } from "../src/credentials";
 import { buildDiscoveredRoster, fetchAntigravityModels, parseAntigravityDiscoveryResponse } from "../src/models/discovery";
 import { setGoogleFetchForTesting } from "../src/google-http";
-import { missingHostExports } from "../src/host-compat";
+import { hostBelowFloor, missingHostExports } from "../src/host-compat";
 import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded, withUserinfoEmail } from "../src/oauth";
 import { FINGERPRINT_PATTERNS, scrubDescriptions, scrubPromptText, scrubSystemBlock } from "../src/prompt-hygiene";
 import { moveSystemContext } from "../src/system-context";
@@ -247,7 +247,7 @@ describe("request shape", () => {
 });
 
 describe("system prompt delivery", () => {
-	// The shape omp 19.4.9 sends: the core template (with the skills list),
+	// The shape omp 19.8.2 sends: the core template (with the skills list),
 	// eval tool guidance, then the project block.
 	const core = `# Engineering\nCore rules.\n${"x".repeat(20_000)}\n\n<skills>\n- demo: Demo skill.\n</skills>\n\n# Tool Inventory\nread, bash`;
 	const toolGuidance = "When committing, use the eval `commit` namespace.";
@@ -488,6 +488,14 @@ describe("usage", () => {
 describe("host compatibility guard", () => {
 	it("finds every internal the provider calls on the tested omp", () => {
 		expect(missingHostExports()).toEqual([]);
+		expect(hostBelowFloor()).toBeUndefined();
+	});
+
+	it("refuses an omp older than the floor and accepts later releases", () => {
+		expect(hostBelowFloor("19.7.1")).toBe("19.7.1");
+		expect(hostBelowFloor("19.8.2")).toBeUndefined();
+		expect(hostBelowFloor("19.10.0")).toBeUndefined();
+		expect(hostBelowFloor("19.9.0-canary.1")).toBeUndefined();
 	});
 
 	it("names each missing export", () => {

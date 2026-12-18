@@ -2,7 +2,7 @@
  * Model metadata for google-antigravity: the bundled rows
  * (`static-models.json`), the
  * reviewed effort-variant table (`collapse-table.json`), and the per-model wire
- * traits resolved from class and provider rules. omp 19.4.9 ships none of
+ * traits resolved from class and provider rules. omp 19.8.2 ships none of
  * it, so the extension carries it.
  */
 import type { Api, Model, ThinkingConfig } from "@oh-my-pi/pi-ai/types";
@@ -24,7 +24,7 @@ export interface StaticModelRow {
 	kind?: string;
 	reasoning: boolean;
 	thinking?: ThinkingConfig;
-	input: ("text" | "image")[];
+	input: ProviderModelConfig["input"];
 	cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
 	contextWindow: number;
 	maxTokens: number;

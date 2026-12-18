@@ -1,6 +1,6 @@
 /**
  * The host's catalog refresh runs the provider's model discovery with the
- * stored credential. omp 19.4.9 peeks the key without the provider's
+ * stored credential. omp 19.8.2 peeks the key without the provider's
  * `getApiKey`, so discovery gets the bare stored access token: one inside the
  * host's on-use refresh window arrives as stored, an expired one does not
  * arrive at all. In a session that does not use the provider neither sends a

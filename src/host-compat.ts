@@ -4,10 +4,14 @@
  * the OAuth callback server, variant collapsing, error classes); a host where
  * one moved or was renamed must get a clear log line and no provider, not a
  * half-working one. Namespace imports never fail on a missing name, so each
- * symbol is checked explicitly.
+ * symbol is checked explicitly. A name that survives with another contract
+ * (`prepareAnthropicImageContext` returned the context itself before omp
+ * 19.7.0) is not caught by name, so hosts older than `MIN_OMP_VERSION` are
+ * refused by version.
  */
 import * as omptype from "@oh-my-pi/omptype";
 import * as piAi from "@oh-my-pi/pi-ai";
+import * as dialect from "@oh-my-pi/pi-ai/dialect";
 import * as aiError from "@oh-my-pi/pi-ai/error";
 import * as callbackServer from "@oh-my-pi/pi-ai/oauth/callback-server";
 import * as pkce from "@oh-my-pi/pi-ai/oauth/pkce";
@@ -27,19 +31,21 @@ import * as schemaSpill from "@oh-my-pi/pi-ai/utils/schema/spill";
 import * as schemaStamps from "@oh-my-pi/pi-ai/utils/schema/stamps";
 import * as schemaTypes from "@oh-my-pi/pi-ai/utils/schema/types";
 import * as schemaWire from "@oh-my-pi/pi-ai/utils/schema/wire";
-import * as markupHealing from "@oh-my-pi/pi-ai/utils/stream-markup-healing";
+import * as sseDebug from "@oh-my-pi/pi-ai/utils/sse-debug";
 import * as collapse from "@oh-my-pi/pi-catalog/compat/collapse";
 import * as revision from "@oh-my-pi/pi-catalog/compat/revision";
 import * as taxonomy from "@oh-my-pi/pi-catalog/compat/taxonomy";
 import * as catalogModels from "@oh-my-pi/pi-catalog/models";
 import * as modelThinking from "@oh-my-pi/pi-catalog/model-thinking";
 import * as piUtils from "@oh-my-pi/pi-utils";
+import { MIN_OMP_VERSION } from "./constants";
 
 export type HostRequirement = readonly [specifier: string, module: object, names: readonly string[]];
 
 export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 	["@oh-my-pi/omptype", omptype, ["type", "parseLocalRefPointer"]],
-	["@oh-my-pi/pi-ai", piAi, ["getProviderDefinition", "mapGoogleToolChoice", "withAuth"]],
+	["@oh-my-pi/pi-ai", piAi, ["getProviderDefinition", "mapGoogleToolChoice", "standardEffort", "withAuth"]],
+	["@oh-my-pi/pi-ai/dialect", dialect, ["ThinkingInbandScanner"]],
 	[
 		"@oh-my-pi/pi-ai/error",
 		aiError,
@@ -101,7 +107,7 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 	["@oh-my-pi/pi-ai/utils/schema/stamps", schemaStamps, ["enter", "epochNext", "exit", "once", "stamp"]],
 	["@oh-my-pi/pi-ai/utils/schema/types", schemaTypes, ["isJsonObject", "isJsonObjectEmpty"]],
 	["@oh-my-pi/pi-ai/utils/schema/wire", schemaWire, ["toolWireSchema"]],
-	["@oh-my-pi/pi-ai/utils/stream-markup-healing", markupHealing, ["StreamMarkupHealing"]],
+	["@oh-my-pi/pi-ai/utils/sse-debug", sseDebug, ["rawSseEvent"]],
 	["@oh-my-pi/pi-catalog/compat/collapse", collapse, ["collapseVariants"]],
 	["@oh-my-pi/pi-catalog/compat/revision", revision, ["compareRevision", "parseRevision", "revisionSatisfies"]],
 	["@oh-my-pi/pi-catalog/compat/taxonomy", taxonomy, ["classifyModel"]],
@@ -127,4 +133,9 @@ export function missingHostExports(requirements: readonly HostRequirement[] = HO
 		}
 	}
 	return missing;
+}
+
+/** The host's omp version when it predates {@link MIN_OMP_VERSION}; undefined on a supported host. */
+export function hostBelowFloor(version: string = piUtils.VERSION): string | undefined {
+	return Bun.semver.order(version, MIN_OMP_VERSION) < 0 ? version : undefined;
 }

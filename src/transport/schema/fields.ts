@@ -1,4 +1,4 @@
-// Cloud Code Assist schema field sets (omp 19.4.9 no longer ships them).
+// Cloud Code Assist schema field sets (omp 19.8.2 does not ship them).
 /**
  * Field classification sets for JSON Schema sanitization across providers.
  *
@@ -56,6 +56,9 @@ export const UNSUPPORTED_SCHEMA_FIELDS: Record<string, true> = {
 	// Google Cloud Code Assist 400s on the unknown field name, so strip it from
 	// the wire schema. MCP transport/execution reads it from the raw tool schema.
 	"x-mcp-header": true,
+	// omp's tool-command annotation (`false`: not a local path; `"cwd"`: receives
+	// the shell cwd), read from the tool's own schema; never meant for a provider.
+	"x-omp-path": true,
 	// JSON Schema annotation keywords: pure metadata the Google/CCA wire
 	// schemas have no field for. protojson rejects unknown fields outright
 	// ("Cannot find field"), so MCP servers annotating parameters with

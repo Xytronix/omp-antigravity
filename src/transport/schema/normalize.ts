@@ -1,4 +1,4 @@
-// Cloud Code Assist schema normalization (omp 19.4.9 no longer ships it).
+// Cloud Code Assist schema normalization (omp 19.8.2 does not ship it).
 /**
  * Provider-specific JSON Schema normalization used in the request path.
  *
