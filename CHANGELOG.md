@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+
+- The Go helper builds are attached to this release again, so the helper version matches the extension version. The builds are unchanged.
+- The plugin marketplace entry reports the current version.
+
 ## 0.1.9
 
 - The offline fallback client versions are refreshed to the current releases: hub 2.41.3 and agy CLI 1.6.0. They apply only when the update manifest cannot be reached.
