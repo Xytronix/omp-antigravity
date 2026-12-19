@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17
+
+- On an omp that lets a login refresh only on use, google-antigravity accounts are refreshed only behind a request that uses them: the auth broker no longer refreshes idle accounts in its background sweep or announces a refresh for them, and usage probes and credential checks use the token an account has. `OMP_ANTIGRAVITY_REFRESH=always` keeps omp's eager refresh. Older omp releases ignore the setting.
+- The helper builds are unchanged.
+
 ## 0.1.16
 
 - `omp -p` and other one-shot runs no longer stop with "the event loop drained" while the network helper starts or a request to Google is still waiting for its answer, for example when Google cannot be reached. omp stays running until the answer or the error arrives, and can still exit once nothing is outstanding.

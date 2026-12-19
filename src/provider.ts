@@ -6,6 +6,7 @@ import { STATIC_ROWS, toModelConfig } from "./models/catalog";
 import { fetchAntigravityModels } from "./models/discovery";
 import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
 import { antigravityApiKey, loginAntigravity, refreshAntigravityToken, refreshNotNeeded } from "./oauth";
+import { refreshMode } from "./refresh-mode";
 import { SessionRefresh } from "./session-refresh";
 import { streamSimpleAntigravity } from "./transport/stream-simple";
 import { antigravityUsageProvider } from "./usage";
@@ -55,6 +56,15 @@ export function registerAntigravityProvider(pi: ExtensionAPI): void {
 			refreshToken: (credentials: OAuthCredentials, signal?: AbortSignal, reason?: string) =>
 				refreshNotNeeded(credentials, reason) ? Promise.resolve(credentials) : refreshAntigravityToken(credentials, signal),
 			getApiKey: antigravityApiKey,
+			// An omp that knows `refreshOnUseOnly` keeps idle accounts out of the broker sweep, usage probes, health
+			// checks and credential selection; an older one ignores it and `refreshNotNeeded` still declines those
+			// refreshes.
+			...onUseOnlyRefresh(),
 		},
 	});
+}
+
+/** `refreshOnUseOnly` unless `OMP_ANTIGRAVITY_REFRESH=always` asks for omp's eager refresh. */
+function onUseOnlyRefresh(): object {
+	return refreshMode() === "always" ? {} : { refreshOnUseOnly: true };
 }

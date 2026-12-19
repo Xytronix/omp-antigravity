@@ -41,6 +41,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 - That wording is also removed from conversation text sent to Google (your messages, tool output, earlier replies); your saved session is not changed.
 - Google refuses omp's system prompt when it arrives as the system instruction, so the whole system prompt is sent as context at the start of the first message instead and no system instruction is sent; your saved session is not changed.
 - Access tokens are refreshed the way Google's `agy` CLI refreshes its own while it runs: only for the account an omp session uses, only while that session has a `google-antigravity` model selected or has used one, and never while no session uses the provider.
+- On an omp that lets a login refresh only on use, the auth broker's background refresh, usage probes and credential checks leave idle accounts alone too, and the broker announces no pending refresh for them.
 - `OMP_ANTIGRAVITY_REFRESH=always` instead refreshes every stored account whenever omp asks, as for its other providers; usage and model lists stay current for all of them, but refreshing several accounts from one machine with no request behind them links those accounts and raises the ban risk.
 
 ## Configuration
