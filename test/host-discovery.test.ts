@@ -48,7 +48,7 @@ describe("host catalog refresh", () => {
 	let tempDir = "";
 	let storage: AuthStorage | undefined;
 	let registry: ModelRegistry | undefined;
-	const cleanups: (() => void)[] = [];
+	const cleanups: (() => unknown)[] = [];
 
 	beforeAll(() => {
 		stateDir = useTempStateDir();
@@ -94,11 +94,11 @@ describe("host catalog refresh", () => {
 		registry = host;
 		const keys: (string | undefined)[] = [];
 		const rosters: string[][] = [];
-		let sessionStart: ((event: unknown, ctx: unknown) => unknown) | undefined;
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 		registerAntigravityProvider({
 			logger: { warn() {} },
 			on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => {
-				if (event === "session_start") sessionStart = handler;
+				handlers.set(event, handler);
 			},
 			registerProvider: (name: string, config: Parameters<ExtensionAPI["registerProvider"]>[1]) =>
 				host.registerProvider(
@@ -115,7 +115,8 @@ describe("host catalog refresh", () => {
 					SOURCE,
 				),
 		} as unknown as ExtensionAPI);
-		await sessionStart?.({ type: "session_start" }, { hasUI: false, modelRegistry: host });
+		await handlers.get("session_start")?.({ type: "session_start" }, { hasUI: false, modelRegistry: host });
+		cleanups.push(() => handlers.get("session_shutdown")?.({ type: "session_shutdown" }, undefined));
 		await host.refresh("online");
 		return {
 			authDb,
@@ -162,11 +163,11 @@ describe("host catalog refresh", () => {
 		}
 	}
 
-	it("hands discovery a token inside the on-use refresh window as stored and keeps the bundled roster quietly", async () => {
+	it("hands discovery a token inside the on-use refresh window as stored, sends nothing and keeps the bundled roster", async () => {
 		const { calls, keys, state, models } = await withEnv(DEFAULT, () => refreshCatalog(30_000));
 		expect(keys).toEqual(["stored-access"]);
 		expect(calls).toEqual([]);
-		expect(state?.error).toBeUndefined();
+		expect(state?.error).toContain("no session uses the provider");
 		expect(models.length).toBeGreaterThan(0);
 	});
 
@@ -215,5 +216,165 @@ describe("host catalog refresh", () => {
 		expect(calls).toEqual([]);
 		expect(state?.error).toContain("paused");
 		expect(await storedAccess(authDb)).toBe("stored-access");
+	});
+});
+
+/**
+ * The account roster a session fetched (Neon included) outlives that session:
+ * once nothing may fetch it (no session uses the provider, an expired token),
+ * discovery leaves the host's last roster in place instead of replacing it
+ * with the bundled one, and a subagent binding of the extension, which
+ * re-registers the provider on the parent's catalog, does not cut the parent's
+ * session out of discovery. Google is a recording stub throughout.
+ */
+describe("account roster across idle time and subagents", () => {
+	const NEON = "gemini-4-neon";
+	const NEON_ROSTER = {
+		models: {
+			"gemini-3.1-flash-lite": { displayName: "Gemini 3.1 Flash Lite" },
+			"gemini-4-neon-high": { displayName: "Gemini Neon (High)", model: "MODEL_PLACEHOLDER_M532", thinkingLevel: 3, isInternal: true },
+		},
+	};
+	let stateDir = "";
+	let tempDir = "";
+	let storage: AuthStorage | undefined;
+	const registries: ModelRegistry[] = [];
+	const shutdowns: (() => unknown)[] = [];
+
+	beforeAll(() => {
+		stateDir = useTempStateDir();
+	});
+	afterEach(() => {
+		for (const shutdown of shutdowns.splice(0)) shutdown();
+		for (const registry of registries.splice(0)) registry.unregisterProvider(PROVIDER_ID);
+		unregisterCustomApis(SOURCE);
+		storage?.close();
+		storage = undefined;
+		vi.restoreAllMocks();
+		setGoogleFetchForTesting(undefined);
+		clearCooldown(stateDir);
+		if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	/** One stored account with a token valid `msLeft`, host fetches recorded and never sent, Google a roster stub. */
+	async function setup(msLeft: number) {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-antigravity-roster-"));
+		storage = new AuthStorage(await SqliteAuthCredentialStore.open(path.join(tempDir, "auth.db")), {
+			usageProviderResolver: () => undefined,
+		});
+		await storage.credentials.set(PROVIDER_ID, [
+			{
+				type: "oauth",
+				access: "stored-access",
+				refresh: "stored-refresh",
+				expires: Date.now() + msLeft,
+				projectId: "project-0",
+				email: "account-0@example.test",
+			},
+		]);
+		const host = recordGoogleRequests(() => Response.json({ models: {} }));
+		vi.spyOn(globalThis, "fetch").mockImplementation(host.fetch);
+		const google = recordGoogleRequests(() => Response.json(NEON_ROSTER));
+		return { hostCalls: host.calls, googleCalls: google.calls };
+	}
+
+	/** A catalog on the shared model cache, as one omp process builds it. */
+	function catalog(): ModelRegistry {
+		const registry = new ModelRegistry(storage!, path.join(tempDir, "models.yml"), { cacheDbPath: path.join(tempDir, "models.db") });
+		registries.push(registry);
+		return registry;
+	}
+
+	/** One binding of the extension (a session or a subagent's), registering on `host`; returns its session hooks. */
+	function bind(host: ModelRegistry) {
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+		registerAntigravityProvider({
+			logger: { warn() {} },
+			on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
+			registerProvider: (name: string, config: Parameters<ExtensionAPI["registerProvider"]>[1]) =>
+				host.registerProvider(name, config, SOURCE),
+		} as unknown as ExtensionAPI);
+		const ctx = (sessionId: string) => ({
+			hasUI: false,
+			modelRegistry: host,
+			model: { provider: PROVIDER_ID, id: NEON },
+			sessionManager: { getSessionId: () => sessionId },
+		});
+		return {
+			start: (sessionId: string) => {
+				handlers.get("session_start")?.({ type: "session_start" }, ctx(sessionId));
+				shutdowns.push(() => handlers.get("session_shutdown")?.({ type: "session_shutdown" }, ctx(sessionId)));
+			},
+			shutdown: () => handlers.get("session_shutdown")?.({ type: "session_shutdown" }, undefined),
+		};
+	}
+
+	const hasNeon = (host: ModelRegistry) => host.find(PROVIDER_ID, NEON) !== undefined;
+
+	it("keeps the session's account roster once no session may fetch it, in this process and the next", async () => {
+		const { hostCalls, googleCalls } = await withEnv(DEFAULT, () => setup(30 * 60_000));
+		await withEnv(DEFAULT, async () => {
+			const host = catalog();
+			const session = bind(host);
+			session.start("parent");
+			await host.refresh("online");
+			expect(hasNeon(host)).toBe(true);
+			session.shutdown();
+			const sent = googleCalls.length;
+			expect(sent).toBeGreaterThan(0);
+
+			// Idle: the token is still valid, but no session uses the provider.
+			await host.refresh("online");
+			expect(hasNeon(host)).toBe(true);
+
+			// Another omp process (or a restart) on the same model cache.
+			const next = catalog();
+			bind(next);
+			await next.refresh("online");
+			expect(hasNeon(next)).toBe(true);
+			expect(googleCalls.length).toBe(sent);
+		});
+		expect(hostCalls).toEqual([]);
+	});
+
+	it("keeps the account roster when the idle token has expired", async () => {
+		const { googleCalls } = await withEnv(DEFAULT, () => setup(30 * 60_000));
+		await withEnv(DEFAULT, async () => {
+			const host = catalog();
+			const session = bind(host);
+			session.start("parent");
+			await host.refresh("online");
+			session.shutdown();
+			const sent = googleCalls.length;
+			const [entry] = storage!.credentials.list(PROVIDER_ID);
+			await storage!.credentials.set(PROVIDER_ID, [{ ...(entry!.credential as object), expires: Date.now() - 60_000 } as never]);
+			const next = catalog();
+			bind(next);
+			await next.refresh("online");
+			expect(hasNeon(next)).toBe(true);
+			expect(googleCalls.length).toBe(sent);
+		});
+	});
+
+	it("lets a subagent resolve the parent's account model after an earlier subagent binding ended", async () => {
+		const { googleCalls } = await withEnv(DEFAULT, () => setup(30 * 60_000));
+		await withEnv(DEFAULT, async () => {
+			const host = catalog();
+			const parent = bind(host);
+			parent.start("parent");
+			await host.refresh("online");
+			// A subagent session binds the extension again on the parent's catalog, then ends.
+			const child = bind(host);
+			child.start("child");
+			child.shutdown();
+			// The parent's next model-list fetch still goes out with the parent's login and keeps its roster.
+			const before = googleCalls.length;
+			await host.refreshDiscoverableProviders([PROVIDER_ID], "online");
+			expect(googleCalls.length).toBe(before + 1);
+			expect(googleCalls.at(-1)?.body).toEqual({ project: "project-0" });
+			expect(hasNeon(host)).toBe(true);
+			// The next subagent resolves the parent's model from the same catalog.
+			expect(host.find(PROVIDER_ID, NEON)?.provider).toBe(PROVIDER_ID);
+		});
 	});
 });

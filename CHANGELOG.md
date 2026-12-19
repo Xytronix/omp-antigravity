@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.18
+
+- The model list keeps the models your account's roster last listed (Gemini 4 Neon, Carbon and the like) while no session may fetch it: after a session ends, while omp sits idle, after a restart, or once the token has expired. It no longer falls back to the bundled list until a session uses the provider again, and nothing extra is sent to Google; the next roster a session fetches replaces it.
+- A subagent no longer cuts its parent session out of the model list refresh when it ends, so later subagents still find the parent's model, for example `google-antigravity/gemini-4-neon` after an idle hour.
+- The helper builds are unchanged.
+
 ## 0.1.17
 
 - On an omp that lets a login refresh only on use, google-antigravity accounts are refreshed only behind a request that uses them: the auth broker no longer refreshes idle accounts in its background sweep or announces a refresh for them, and usage probes and credential checks use the token an account has. `OMP_ANTIGRAVITY_REFRESH=always` keeps omp's eager refresh. Older omp releases ignore the setting.

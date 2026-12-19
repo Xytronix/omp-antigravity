@@ -51,6 +51,14 @@ function accessTokenOf(apiKey: string): string | undefined {
 	}
 }
 
+/**
+ * The sessions of this process that have a context. Every extension binding
+ * (each subagent session binds the extension again) keeps its own, while omp
+ * keeps only the provider registration made last, whose discovery may outlive
+ * the binding that made it.
+ */
+const liveSessions = new Set<SessionRefresh>();
+
 export class SessionRefresh {
 	#ctx: SessionContext | undefined;
 	/** The session has the provider selected or has used it. */
@@ -67,6 +75,7 @@ export class SessionRefresh {
 	start(ctx: SessionContext): void {
 		this.stop();
 		this.#ctx = ctx;
+		liveSessions.add(this);
 		if (ctx.model?.provider === PROVIDER_ID) this.#use(this.#sessionAccount());
 	}
 
@@ -80,6 +89,7 @@ export class SessionRefresh {
 
 	/** `session_shutdown`: nothing more is sent for this session. */
 	stop(): void {
+		liveSessions.delete(this);
 		this.#ctx = undefined;
 		this.#active = false;
 		this.#credentialId = undefined;
@@ -88,32 +98,46 @@ export class SessionRefresh {
 
 	/**
 	 * The stored login model discovery uses instead of the key the host peeked:
-	 * the session's account while the session uses the provider, as stored;
-	 * with `always`, that account or else the row behind the peeked key,
-	 * refreshed first through the host when due. `undefined` leaves discovery
-	 * with the peeked key.
+	 * the account of a session that uses the provider (this binding's, else any
+	 * other in the process), as stored; with `always`, that account or else the
+	 * row behind the peeked key, refreshed first through the host when due.
+	 * `undefined` leaves discovery with the peeked key.
 	 */
 	async discoveryKey(apiKey: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
-		const ctx = this.#ctx;
-		if (!ctx) return undefined;
+		const session = this.#discoverySession();
+		const ctx = session === undefined ? undefined : session.#ctx;
+		if (!session || !ctx) return undefined;
 		const always = refreshMode() === "always";
-		const sessionAccount = this.#active ? this.#credentialId : undefined;
+		const sessionAccount = session.#active ? session.#credentialId : undefined;
 		if (!always) {
-			const credential = sessionAccount === undefined ? undefined : this.#stored(sessionAccount);
+			const credential = sessionAccount === undefined ? undefined : session.#stored(sessionAccount);
 			return credential && antigravityApiKey(credential);
 		}
-		const credentialId = sessionAccount ?? (await this.#peekedAccount(ctx.modelRegistry.authStorage, apiKey));
+		const credentialId = sessionAccount ?? (await session.#peekedAccount(ctx.modelRegistry.authStorage, apiKey));
 		providerCooldowns.assertReady(PROVIDER_ID);
 		const resolved = await ctx.modelRegistry.authStorage.oauth.accessById(PROVIDER_ID, credentialId, { signal });
 		if (!resolved?.ok) throw new Error(`google-antigravity discovery skipped: ${resolved?.error ?? "the stored login was removed"}`);
 		return resolved.apiKey;
 	}
 
-	/** Discovery fetched the roster with `accessToken`; for the session's account that is agy's model-list fetch. */
+	/** Discovery fetched the roster with `accessToken`; for a session's account that is agy's model-list fetch. */
 	rosterFetched(accessToken: string): void {
-		if (this.#credentialId !== undefined && this.#stored(this.#credentialId)?.access === accessToken) {
-			this.#lastModelFetchMs = Date.now();
+		for (const session of liveSessions) {
+			if (session.#credentialId !== undefined && session.#stored(session.#credentialId)?.access === accessToken) {
+				session.#lastModelFetchMs = Date.now();
+			}
 		}
+	}
+
+	/** This session if it uses the provider, else another live one that does, else any live one. */
+	#discoverySession(): SessionRefresh | undefined {
+		if (this.#active) return this;
+		let fallback: SessionRefresh | undefined = this.#ctx ? this : undefined;
+		for (const session of liveSessions) {
+			if (session.#active) return session;
+			fallback ??= session;
+		}
+		return fallback;
 	}
 
 	#use(credentialId: number | undefined): void {

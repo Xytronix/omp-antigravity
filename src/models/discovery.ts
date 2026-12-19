@@ -250,14 +250,18 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
  * provider's `getApiKey`, so discovery gets the bare stored access token, which
  * names no project, or nothing once that token expired.
  *
- * While an omp session uses the provider, discovery uses that session's stored
- * login instead (project and tier included), as stored: `session` keeps its
- * token fresh. With `OMP_ANTIGRAVITY_REFRESH=always` the stored login is
- * refreshed first through the host when due, in any session. Otherwise a bare
- * token sends nothing and returns the bundled roster. A missing or expired
- * token, a cooling provider (checked before any request, a refresh included),
- * a 401/403, or a transient failure throws, which leaves the host's cached
- * roster in place and retries later.
+ * While an omp session in this process uses the provider, discovery uses that
+ * session's stored login instead (project and tier included), as stored:
+ * `session` keeps its token fresh. With `OMP_ANTIGRAVITY_REFRESH=always` the
+ * stored login is refreshed first through the host when due, in any session.
+ *
+ * Whenever discovery may not fetch (a bare token while no session uses the
+ * provider, a missing or expired token, a cooling provider, checked before any
+ * request, a refresh included) it throws without sending anything, as a
+ * 401/403 or a transient failure does. omp then keeps the roster it last
+ * fetched (an account's Neon included) and retries later; only a fetch that
+ * succeeds replaces it. Before any roster was fetched, omp lists the bundled
+ * rows the provider registers.
  */
 export async function fetchAntigravityModels(
 	apiKey: string | undefined,
@@ -265,7 +269,7 @@ export async function fetchAntigravityModels(
 ): Promise<AntigravityModelConfig[]> {
 	const key = (await options.session?.discoveryKey(apiKey, options.signal)) ?? apiKey;
 	if (!key) throw new Error("google-antigravity discovery skipped: no login");
-	if (!key.trimStart().startsWith("{")) return STATIC_ROWS.map(toModelConfig);
+	if (!key.trimStart().startsWith("{")) throw new Error("google-antigravity discovery skipped: no session uses the provider");
 	const credentials = parseAntigravityCredentials(key);
 	providerCooldowns.assertReady(PROVIDER_ID);
 	if (credentials.expiresAt !== undefined && credentials.expiresAt <= Date.now()) {
