@@ -5,7 +5,7 @@
  * certificate for Google's hosts behind a loopback proxy, so nothing leaves
  * the machine.
  */
-import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -176,6 +176,51 @@ describe("requests to Google", () => {
 			await closed.promise;
 		} finally {
 			proxy.stop();
+			server.stop(true);
+		}
+	});
+
+	it("keeps omp's event loop open while the helper starts or an answer is outstanding, and only then", async () => {
+		const arrived = Promise.withResolvers<void>();
+		const answer = Promise.withResolvers<void>();
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			async fetch() {
+				arrived.resolve();
+				await answer.promise;
+				return new Response("late reply");
+			},
+		});
+		// The helper process and its pipes are unref'd, so the only thing that
+		// keeps a one-shot omp run alive meanwhile is the helper's own timer.
+		vi.useFakeTimers();
+		try {
+			const helper = new HelperProcess(helperBinary(), helperEnv());
+			started.push(helper);
+			expect(vi.getTimerCount()).toBe(1);
+			await helper.ready;
+			expect(vi.getTimerCount()).toBe(0);
+			const response = helper.request(`http://127.0.0.1:${server.port}/slow`);
+			await arrived.promise;
+			expect(vi.getTimerCount()).toBe(1);
+			answer.resolve();
+			expect(await (await response).text()).toBe("late reply");
+			expect(vi.getTimerCount()).toBe(0);
+
+			const abort = new AbortController();
+			const aborted = helper.request(`http://127.0.0.1:${server.port}/slow`, { signal: abort.signal });
+			expect(vi.getTimerCount()).toBe(1);
+			abort.abort();
+			await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
+			expect(vi.getTimerCount()).toBe(0);
+
+			const failed = helper.request(`http://127.0.0.1:${server.port}/slow`);
+			helper.close();
+			await expect(failed).rejects.toThrow("the helper was stopped");
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
 			server.stop(true);
 		}
 	});

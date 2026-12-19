@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.16
+
+- `omp -p` and other one-shot runs no longer stop with "the event loop drained" while the network helper starts or a request to Google is still waiting for its answer, for example when Google cannot be reached. omp stays running until the answer or the error arrives, and can still exit once nothing is outstanding.
+- The helper builds are unchanged.
+
 ## 0.1.15
 
 - The model list request names no plan tier and no request id, only the project, as agy 1.6.1 sends it. Accounts whose stored tier is not their paid plan (Google AI Pro and Ultra sign-ins report `free-tier` or `standard-tier` there) were given the roster of that tier, so paid models such as Gemini 4 Neon and Gemini 4 Carbon were missing.

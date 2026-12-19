@@ -75,14 +75,23 @@ export class HelperProcess {
 	#nextId = 1;
 	#buffered: Uint8Array = EMPTY;
 	#failure: Error | undefined;
+	/** Startup plus requests in flight; omp's event loop stays open while this is above zero. */
+	#holds = 0;
+	#keepAlive: NodeJS.Timeout | undefined;
 
 	/** Starts the helper at `path` with `env` (default: this process's environment). */
 	constructor(path: string, env?: Record<string, string | undefined>) {
 		this.#process = Bun.spawn([path], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...(env ? { env } : {}) });
-		// Neither the child nor its pipes keep omp running.
+		// The process and its pipes never keep omp running; a timer does, only
+		// while the helper starts or answers a request.
 		this.#process.unref();
+		this.#hold();
 		const { promise, resolve, reject } = Promise.withResolvers<void>();
 		promise.catch(() => {});
+		void promise.then(
+			() => this.#release(),
+			() => this.#release(),
+		);
 		this.ready = promise;
 		this.#settleReady = { resolve, reject };
 		void this.#readFrames();
@@ -116,12 +125,13 @@ export class HelperProcess {
 		const onAbort = () => {
 			const entry = this.#pending.get(id);
 			if (!entry) return;
-			this.#pending.delete(id);
+			this.#forget(id);
 			this.#write(frame(FRAME_CANCEL, id));
 			if (!entry.responded) entry.reject(signal!.reason);
 			else entry.body?.error(signal!.reason);
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
+		this.#hold();
 		this.#pending.set(id, {
 			method,
 			resolve,
@@ -196,7 +206,7 @@ export class HelperProcess {
 							entry.body = controller;
 						},
 						cancel: () => {
-							if (!this.#pending.delete(id)) return;
+							if (!this.#forget(id)) return;
 							entry.detach();
 							this.#write(frame(FRAME_CANCEL, id));
 						},
@@ -211,12 +221,12 @@ export class HelperProcess {
 				entry.body?.enqueue(payload.slice());
 				return;
 			case FRAME_END:
-				this.#pending.delete(id);
+				this.#forget(id);
 				entry.detach();
 				entry.body?.close();
 				return;
 			case FRAME_ERROR: {
-				this.#pending.delete(id);
+				this.#forget(id);
 				entry.detach();
 				const { message } = JSON.parse(new TextDecoder().decode(payload)) as { message: string };
 				const error = new Error(message);
@@ -238,6 +248,24 @@ export class HelperProcess {
 			else entry.reject(error);
 		}
 		this.#pending.clear();
+		this.#holds = 0;
+		clearInterval(this.#keepAlive);
+	}
+
+	/** Holds omp's event loop open while the helper is starting or answering. */
+	#hold(): void {
+		if (this.#holds++ === 0) this.#keepAlive = setInterval(() => {}, 1 << 30);
+	}
+
+	#release(): void {
+		if (this.#holds > 0 && --this.#holds === 0) clearInterval(this.#keepAlive);
+	}
+
+	/** Drops a request from the in-flight set; `false` when it already left. */
+	#forget(id: number): boolean {
+		if (!this.#pending.delete(id)) return false;
+		this.#release();
+		return true;
 	}
 }
 
