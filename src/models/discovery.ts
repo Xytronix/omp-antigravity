@@ -26,7 +26,7 @@ import {
 	type StaticModelRow,
 	toModelConfig,
 } from "./catalog";
-import { type ModelRouting, recordDiscovery } from "./wire-state";
+import { type ModelRouting, recordDiscovery, rosterEverFetched } from "./wire-state";
 
 const FETCH_AVAILABLE_MODELS_PATH = "/v1internal:fetchAvailableModels";
 const DEFAULT_CONTEXT_WINDOW = 200_000;
@@ -44,12 +44,6 @@ const THINKING_LEVELS: Readonly<Record<number, AntigravityModelWireProfile["thin
 	2: "MEDIUM",
 	3: "HIGH",
 	100: "xhigh",
-};
-/** Pinned prices where the roster reports $0 and no first-party peer row exists. */
-const COST_PATCHES: Readonly<Record<string, StaticModelRow["cost"]>> = {
-	"gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
-	"gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
-	"gemini-helium": { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
 };
 /** First-party ids that price google-antigravity ids, looked up in google / google-vertex / anthropic. */
 const PRICING_PEER_IDS: Readonly<Record<string, string>> = {
@@ -224,7 +218,7 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
 			...(spec.requestModelId ? { requestModelId: spec.requestModelId } : {}),
 			...(thinking?.effortRouting ? { effortRouting: { ...thinking.effortRouting } } : {}),
 		};
-		const cost = reference?.cost ?? COST_PATCHES[spec.id] ?? peerCost(spec.id) ?? spec.cost;
+		const cost = reference?.cost ?? peerCost(spec.id) ?? spec.cost;
 		models.push(
 			toModelConfig({
 				id: spec.id,
@@ -257,23 +251,30 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
  *
  * Whenever discovery may not fetch (a bare token while no session uses the
  * provider, a missing or expired token, a cooling provider, checked before any
- * request, a refresh included) it throws without sending anything, as a
- * 401/403 or a transient failure does. omp then keeps the roster it last
- * fetched (an account's Neon included) and retries later; only a fetch that
- * succeeds replaces it. Before any roster was fetched, omp lists the bundled
- * rows the provider registers.
+ * request, a refresh included) it sends nothing. Until any roster was fetched
+ * on this machine it returns the bundled rows, paid-plan ones included, as
+ * omp's antigravity-cli lists them. After that it throws, as a 401/403 or a
+ * transient failure does: omp then keeps the roster it last fetched (an
+ * account's Neon included) and retries later. Only a fetch that succeeds
+ * replaces the list, so a roster without the paid-plan rows drops them.
  */
 export async function fetchAntigravityModels(
 	apiKey: string | undefined,
 	options: { signal?: AbortSignal; session?: SessionRefresh } = {},
 ): Promise<AntigravityModelConfig[]> {
-	const key = (await options.session?.discoveryKey(apiKey, options.signal)) ?? apiKey;
-	if (!key) throw new Error("google-antigravity discovery skipped: no login");
-	if (!key.trimStart().startsWith("{")) throw new Error("google-antigravity discovery skipped: no session uses the provider");
-	const credentials = parseAntigravityCredentials(key);
-	providerCooldowns.assertReady(PROVIDER_ID);
-	if (credentials.expiresAt !== undefined && credentials.expiresAt <= Date.now()) {
-		throw new Error("google-antigravity discovery skipped: access token expired (refreshed on use)");
+	let credentials: ParsedCredentials;
+	try {
+		const key = (await options.session?.discoveryKey(apiKey, options.signal)) ?? apiKey;
+		if (!key) throw new Error("google-antigravity discovery skipped: no login");
+		if (!key.trimStart().startsWith("{")) throw new Error("google-antigravity discovery skipped: no session uses the provider");
+		credentials = parseAntigravityCredentials(key);
+		providerCooldowns.assertReady(PROVIDER_ID);
+		if (credentials.expiresAt !== undefined && credentials.expiresAt <= Date.now()) {
+			throw new Error("google-antigravity discovery skipped: access token expired (refreshed on use)");
+		}
+	} catch (error) {
+		if (!rosterEverFetched()) return STATIC_ROWS.map(toModelConfig);
+		throw error;
 	}
 	const models = await discoverRoster(credentials, options.signal);
 	options.session?.rosterFetched(credentials.accessToken);

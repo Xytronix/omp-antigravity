@@ -2,12 +2,12 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { ANTIGRAVITY_DAILY_ENDPOINT, BAN_RISK_NOTICE, PROVIDER_API, PROVIDER_ID, PROVIDER_NAME } from "./constants";
 import { generateAntigravityImage } from "./images";
-import { STATIC_ROWS, toModelConfig } from "./models/catalog";
+import { REGISTERED_ROWS, toModelConfig } from "./models/catalog";
 import { fetchAntigravityModels } from "./models/discovery";
 import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
 import { antigravityApiKey, loginAntigravity, refreshAntigravityToken, refreshNotNeeded } from "./oauth";
 import { refreshMode } from "./refresh-mode";
-import { SessionRefresh } from "./session-refresh";
+import { fetchRosterAfterSignIn, SessionRefresh } from "./session-refresh";
 import { streamSimpleAntigravity } from "./transport/stream-simple";
 import { antigravityUsageProvider } from "./usage";
 
@@ -44,14 +44,18 @@ export function registerAntigravityProvider(pi: ExtensionAPI): void {
 			session.used(typeof options?.apiKey === "string" ? options.apiKey : undefined);
 			return streamSimpleAntigravity(model, context, options);
 		},
-		models: STATIC_ROWS.map(toModelConfig),
+		models: REGISTERED_ROWS.map(toModelConfig),
 		fetchDynamicModels: apiKey => fetchAntigravityModels(apiKey, { session }),
 		usage: antigravityUsageProvider,
 		generateImage: generateAntigravityImage,
 		rules: ANTIGRAVITY_RULES,
 		oauth: {
 			name: PROVIDER_NAME,
-			login: loginAntigravity,
+			login: async callbacks => {
+				const credentials = await loginAntigravity(callbacks);
+				fetchRosterAfterSignIn(credentials);
+				return credentials;
+			},
 			// The host passes `(credentials, signal, reason)` to an extension login's refresh.
 			refreshToken: (credentials: OAuthCredentials, signal?: AbortSignal, reason?: string) =>
 				refreshNotNeeded(credentials, reason) ? Promise.resolve(credentials) : refreshAntigravityToken(credentials, signal),

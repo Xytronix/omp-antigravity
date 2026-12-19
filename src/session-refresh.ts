@@ -21,6 +21,7 @@
  */
 import type { AuthStorage } from "@oh-my-pi/pi-ai";
 import type { OAuthCredential } from "@oh-my-pi/pi-ai/auth/types";
+import type { OAuthCredentials } from "@oh-my-pi/pi-ai/oauth/types";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { PROVIDER_ID } from "./constants";
 import { providerCooldowns } from "./cooldown";
@@ -58,6 +59,21 @@ function accessTokenOf(apiKey: string): string | undefined {
  * the binding that made it.
  */
 const liveSessions = new Set<SessionRefresh>();
+
+/** How long after a sign-in its one model list fetch may still happen. */
+const SIGN_IN_ROSTER_WINDOW_MS = 5 * 60_000;
+
+/** The login just made in this process, until model discovery fetched its roster once. */
+let signedIn: { key: string; until: number } | undefined;
+
+/**
+ * A login succeeded: the next model discovery (omp runs one right after
+ * storing the login) fetches its account roster once with it, project
+ * included, as agy fetches its model list right after sign-in.
+ */
+export function fetchRosterAfterSignIn(credentials: OAuthCredentials): void {
+	signedIn = { key: antigravityApiKey(credentials), until: Date.now() + SIGN_IN_ROSTER_WINDOW_MS };
+}
 
 export class SessionRefresh {
 	#ctx: SessionContext | undefined;
@@ -98,12 +114,16 @@ export class SessionRefresh {
 
 	/**
 	 * The stored login model discovery uses instead of the key the host peeked:
-	 * the account of a session that uses the provider (this binding's, else any
-	 * other in the process), as stored; with `always`, that account or else the
-	 * row behind the peeked key, refreshed first through the host when due.
-	 * `undefined` leaves discovery with the peeked key.
+	 * once right after a sign-in, that login; otherwise the account of a session
+	 * that uses the provider (this binding's, else any other in the process), as
+	 * stored; with `always`, that account or else the row behind the peeked key,
+	 * refreshed first through the host when due. `undefined` leaves discovery
+	 * with the peeked key.
 	 */
 	async discoveryKey(apiKey: string | undefined, signal?: AbortSignal): Promise<string | undefined> {
+		const login = signedIn;
+		signedIn = undefined;
+		if (login && login.until > Date.now()) return login.key;
 		const session = this.#discoverySession();
 		const ctx = session === undefined ? undefined : session.#ctx;
 		if (!session || !ctx) return undefined;

@@ -20,6 +20,7 @@ import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { PROVIDER_ID } from "../src/constants";
 import { ProviderCooldowns } from "../src/cooldown";
 import { HelperProcess, setGoogleFetchForTesting } from "../src/google-http";
+import { recordDiscovery, resetWireStateForTest } from "../src/models/wire-state";
 import { registerAntigravityProvider } from "../src/provider";
 import {
 	clearCooldown,
@@ -43,6 +44,12 @@ function requestLine(request: string): string {
 	return request.slice(0, request.indexOf("\r\n"));
 }
 
+/** No account's roster fetched yet on this machine: no recorded discovery, in memory or on disk. */
+function forgetRosters(): void {
+	resetWireStateForTest();
+	fs.rmSync(path.join(process.env.OMP_ANTIGRAVITY_STATE_DIR!, "models.json"), { force: true });
+}
+
 describe("host catalog refresh", () => {
 	let stateDir = "";
 	let tempDir = "";
@@ -52,8 +59,10 @@ describe("host catalog refresh", () => {
 
 	beforeAll(() => {
 		stateDir = useTempStateDir();
+		forgetRosters();
 	});
 	afterEach(() => {
+		forgetRosters();
 		registry?.unregisterProvider(PROVIDER_ID);
 		registry = undefined;
 		unregisterCustomApis(SOURCE);
@@ -163,12 +172,12 @@ describe("host catalog refresh", () => {
 		}
 	}
 
-	it("hands discovery a token inside the on-use refresh window as stored, sends nothing and keeps the bundled roster", async () => {
+	it("hands discovery a token inside the on-use refresh window as stored, sends nothing and lists the bundled roster with the paid-plan rows before any roster was fetched", async () => {
 		const { calls, keys, state, models } = await withEnv(DEFAULT, () => refreshCatalog(30_000));
 		expect(keys).toEqual(["stored-access"]);
 		expect(calls).toEqual([]);
-		expect(state?.error).toContain("no session uses the provider");
-		expect(models.length).toBeGreaterThan(0);
+		expect(state?.error).toBeUndefined();
+		expect(models.map(model => model.id)).toEqual(expect.arrayContaining(["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-3.1-pro"]));
 	});
 
 	it("skips discovery with an expired token instead of refreshing it", async () => {
@@ -210,6 +219,7 @@ describe("host catalog refresh", () => {
 	});
 
 	it("with always, sends nothing, not even a token refresh, while the provider is paused", async () => {
+		recordDiscovery("account-0@example.test", {}, {});
 		new ProviderCooldowns().trip(PROVIDER_ID, "refusal");
 		const { authDb, calls, keys, state } = await withEnv(ALWAYS, () => refreshCatalog(-60_000));
 		expect(keys).toEqual([undefined]);
@@ -243,8 +253,10 @@ describe("account roster across idle time and subagents", () => {
 
 	beforeAll(() => {
 		stateDir = useTempStateDir();
+		forgetRosters();
 	});
 	afterEach(() => {
+		forgetRosters();
 		for (const shutdown of shutdowns.splice(0)) shutdown();
 		for (const registry of registries.splice(0)) registry.unregisterProvider(PROVIDER_ID);
 		unregisterCustomApis(SOURCE);
@@ -288,11 +300,14 @@ describe("account roster across idle time and subagents", () => {
 	/** One binding of the extension (a session or a subagent's), registering on `host`; returns its session hooks. */
 	function bind(host: ModelRegistry) {
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+		let oauth: { login(callbacks: unknown): Promise<Record<string, unknown>> } | undefined;
 		registerAntigravityProvider({
 			logger: { warn() {} },
 			on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
-			registerProvider: (name: string, config: Parameters<ExtensionAPI["registerProvider"]>[1]) =>
-				host.registerProvider(name, config, SOURCE),
+			registerProvider: (name: string, config: Parameters<ExtensionAPI["registerProvider"]>[1]) => {
+				oauth = config.oauth as typeof oauth;
+				host.registerProvider(name, config, SOURCE);
+			},
 		} as unknown as ExtensionAPI);
 		const ctx = (sessionId: string) => ({
 			hasUI: false,
@@ -301,6 +316,7 @@ describe("account roster across idle time and subagents", () => {
 			sessionManager: { getSessionId: () => sessionId },
 		});
 		return {
+			oauth: oauth!,
 			start: (sessionId: string) => {
 				handlers.get("session_start")?.({ type: "session_start" }, ctx(sessionId));
 				shutdowns.push(() => handlers.get("session_shutdown")?.({ type: "session_shutdown" }, ctx(sessionId)));
@@ -309,7 +325,27 @@ describe("account roster across idle time and subagents", () => {
 		};
 	}
 
-	const hasNeon = (host: ModelRegistry) => host.find(PROVIDER_ID, NEON) !== undefined;
+	const listed = (host: ModelRegistry, id = NEON) => host.find(PROVIDER_ID, id) !== undefined;
+
+	it("lists the paid-plan models from the first start and drops them once a roster without them arrives", async () => {
+		const { googleCalls } = await withEnv(DEFAULT, () => setup(30 * 60_000));
+		const google = recordGoogleRequests(() => Response.json({ models: { "gemini-3.1-flash-lite": { displayName: "Gemini 3.1 Flash Lite" } } }));
+		await withEnv(DEFAULT, async () => {
+			const host = catalog();
+			const session = bind(host);
+			await host.refresh("online");
+			for (const id of [NEON, "gemini-4-carbon", "gemini-4-hydrogen"]) expect(listed(host, id)).toBe(true);
+			expect(googleCalls).toEqual([]);
+
+			// The session fetches an account roster that has no paid-plan models.
+			session.start("parent");
+			await host.refresh("online");
+			expect(google.calls.length).toBeGreaterThan(0);
+			for (const id of [NEON, "gemini-4-carbon", "gemini-4-hydrogen"]) expect(listed(host, id)).toBe(false);
+			expect(listed(host, "gemini-3.1-flash-lite")).toBe(true);
+			expect(listed(host, "gemini-3.1-pro")).toBe(true);
+		});
+	});
 
 	it("keeps the session's account roster once no session may fetch it, in this process and the next", async () => {
 		const { hostCalls, googleCalls } = await withEnv(DEFAULT, () => setup(30 * 60_000));
@@ -318,20 +354,20 @@ describe("account roster across idle time and subagents", () => {
 			const session = bind(host);
 			session.start("parent");
 			await host.refresh("online");
-			expect(hasNeon(host)).toBe(true);
+			expect(listed(host)).toBe(true);
 			session.shutdown();
 			const sent = googleCalls.length;
 			expect(sent).toBeGreaterThan(0);
 
 			// Idle: the token is still valid, but no session uses the provider.
 			await host.refresh("online");
-			expect(hasNeon(host)).toBe(true);
+			expect(listed(host)).toBe(true);
 
 			// Another omp process (or a restart) on the same model cache.
 			const next = catalog();
 			bind(next);
 			await next.refresh("online");
-			expect(hasNeon(next)).toBe(true);
+			expect(listed(next)).toBe(true);
 			expect(googleCalls.length).toBe(sent);
 		});
 		expect(hostCalls).toEqual([]);
@@ -351,7 +387,7 @@ describe("account roster across idle time and subagents", () => {
 			const next = catalog();
 			bind(next);
 			await next.refresh("online");
-			expect(hasNeon(next)).toBe(true);
+			expect(listed(next)).toBe(true);
 			expect(googleCalls.length).toBe(sent);
 		});
 	});
@@ -372,9 +408,58 @@ describe("account roster across idle time and subagents", () => {
 			await host.refreshDiscoverableProviders([PROVIDER_ID], "online");
 			expect(googleCalls.length).toBe(before + 1);
 			expect(googleCalls.at(-1)?.body).toEqual({ project: "project-0" });
-			expect(hasNeon(host)).toBe(true);
+			expect(listed(host)).toBe(true);
 			// The next subagent resolves the parent's model from the same catalog.
 			expect(host.find(PROVIDER_ID, NEON)?.provider).toBe(PROVIDER_ID);
+		});
+	});
+
+	it("fetches the new account's roster once, with its project, in the refresh omp runs right after a sign-in", async () => {
+		await withEnv(DEFAULT, () => setup(30 * 60_000));
+		const google = recordGoogleRequests(index => {
+			const url = google.calls[index]!.url;
+			if (url.includes("/token")) {
+				return Response.json({ access_token: "login-access", refresh_token: "login-refresh", expires_in: 3599, token_type: "Bearer" });
+			}
+			if (url.includes("userinfo")) return Response.json({ email: "account-1@example.test" });
+			if (url.includes(":loadCodeAssist")) {
+				return Response.json({ currentTier: { id: "standard-tier" }, cloudaicompanionProject: "project-login" });
+			}
+			return Response.json(NEON_ROSTER);
+		});
+		const rosterFetches = () => google.calls.filter(call => call.url.endsWith(":fetchAvailableModels"));
+		await withEnv(DEFAULT, async () => {
+			const host = catalog();
+			const { oauth } = bind(host);
+			await host.refresh("online");
+			// Before any roster: the bundled list, Hydrogen included.
+			expect(listed(host, "gemini-4-hydrogen")).toBe(true);
+
+			// The host's login: the provider's flow, then the credential stored, then a provider-scoped online refresh.
+			const authUrl = Promise.withResolvers<URL>();
+			const credentials = await oauth.login({
+				onPrompt: async () => "yes",
+				onAuth: (info: { url: string }) => authUrl.resolve(new URL(info.url)),
+				onManualCodeInput: async () => {
+					const url = await authUrl.promise;
+					return `${url.searchParams.get("redirect_uri")}?code=login-code&state=${url.searchParams.get("state")}`;
+				},
+			});
+			expect(rosterFetches()).toEqual([]);
+			const [stored] = storage!.credentials.list(PROVIDER_ID);
+			await storage!.credentials.set(PROVIDER_ID, [stored!.credential as never, { type: "oauth", ...credentials } as never]);
+			await host.refreshProvider(PROVIDER_ID, "online");
+			// The account's own roster replaces the bundled one: Neon stays, Hydrogen, not on it, goes.
+			expect(listed(host)).toBe(true);
+			expect(listed(host, "gemini-4-hydrogen")).toBe(false);
+			expect(rosterFetches().map(call => [call.headers.get("authorization"), call.body])).toEqual([
+				["Bearer login-access", { project: "project-login" }],
+			]);
+
+			// Once: later refreshes with no session using the provider send nothing.
+			await host.refreshProvider(PROVIDER_ID, "online");
+			expect(rosterFetches().length).toBe(1);
+			expect(listed(host)).toBe(true);
 		});
 	});
 });

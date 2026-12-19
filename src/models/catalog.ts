@@ -32,9 +32,20 @@ export interface StaticModelRow {
 	wireProfiles?: Record<string, AntigravityModelWireProfile>;
 	promptCache?: { short?: number };
 	supportsTools?: boolean;
+	/**
+	 * Served on paid plans only (Gemini 4 Neon, Carbon, Hydrogen). Listed until
+	 * an account's roster is first fetched, which then decides, as omp's
+	 * antigravity-cli lists them; never registered, so a roster without them
+	 * drops them.
+	 */
+	paidPlan?: boolean;
 }
 
+/** Every bundled row: model references, wire seeds, and the list shown before any roster was fetched. */
 export const STATIC_ROWS = staticRowsJson as unknown as readonly StaticModelRow[];
+
+/** The rows registered with the provider, which omp keeps listed whatever a roster says. */
+export const REGISTERED_ROWS = STATIC_ROWS.filter(row => !row.paidPlan);
 
 /** Model rows `registerProvider` accepts, plus the catalog fields custom models also carry at runtime. */
 export type AntigravityModelConfig = ProviderModelConfig & {

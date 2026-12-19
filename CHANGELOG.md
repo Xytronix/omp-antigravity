@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.19
+
+- Gemini 4 Neon, Gemini 4 Carbon and Gemini 4 Hydrogen are listed from the first start, as omp's antigravity-cli lists them, with the context, output limit, efforts and prices of omp's Gemini rows. Once your account's roster is fetched it decides: on a plan without them they disappear from the list.
+- Right after a sign-in (`/login google-antigravity` or `omp login google-antigravity`) the new account's model list is fetched once, as agy fetches it after sign-in, so its models are listed at once. If that fetch fails, the sign-in still succeeds.
+- A saved session or `--model` on one of these models now starts on a machine that never fetched a roster, where it failed with "Could not restore model" or "Model not found".
+- The helper builds are unchanged.
+
 ## 0.1.18
 
 - The model list keeps the models your account's roster last listed (Gemini 4 Neon, Carbon and the like) while no session may fetch it: after a session ends, while omp sits idle, after a restart, or once the token has expired. It no longer falls back to the bundled list until a session uses the provider again, and nothing extra is sent to Google; the next roster a session fetches replaces it.

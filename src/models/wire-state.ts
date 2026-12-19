@@ -66,6 +66,13 @@ export function sharedProfiles(): Record<string, AntigravityModelWireProfile> {
 	return loadState().profiles;
 }
 
+/** Whether any omp process on this machine has fetched an account's roster yet. */
+export function rosterEverFetched(): boolean {
+	if (Object.keys(loadState().accounts).length > 0) return true;
+	const persisted = readStateFile(STATE_FILE) as Partial<WireState> | undefined;
+	return Object.keys(persisted?.accounts ?? {}).length > 0;
+}
+
 /** Merge one discovery's routing and the serving account's profiles, then persist. */
 export function recordDiscovery(
 	accountKey: string,
