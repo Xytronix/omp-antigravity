@@ -45,7 +45,7 @@ export function errorInfoBody(reason: string): string {
 export function useTempStateDir(): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-antigravity-test-"));
 	process.env.OMP_ANTIGRAVITY_STATE_DIR = dir;
-	process.env.PI_AI_ANTIGRAVITY_VERSION = "1.6.0";
+	process.env.PI_AI_ANTIGRAVITY_VERSION = "1.6.1";
 	return dir;
 }
 

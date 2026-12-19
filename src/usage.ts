@@ -30,11 +30,6 @@ function parseIsoTimestamp(value: string | undefined): number | undefined {
 	return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-/** The account tier stored on the credential (not part of the host's usage credential type). */
-function usageTier(credential: UsageFetchParams["credential"]): string | undefined {
-	return "userTier" in credential && typeof credential.userTier === "string" ? credential.userTier : undefined;
-}
-
 interface AntigravityQuotaInfo {
 	remainingFraction?: number;
 	resetTime?: string;
@@ -521,7 +516,7 @@ export async function fetchAntigravityUsage(
 	const legacyResult = await fetchAntigravityEndpoint({
 		...endpointRequest,
 		path: FETCH_AVAILABLE_MODELS_PATH,
-		body: JSON.stringify(buildAntigravityFetchModelsBody({ projectId: credential.projectId, userTier: usageTier(credential) })),
+		body: JSON.stringify(buildAntigravityFetchModelsBody(credential.projectId)),
 	});
 	if (!legacyResult.response.ok) {
 		ctx.logger?.warn("Antigravity usage fetch failed", {

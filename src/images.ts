@@ -144,7 +144,6 @@ export async function generateAntigravityImage(
 			const advertised = await fetchAntigravityDiscoveryResponse({
 				token: credentials.accessToken,
 				projectId: credentials.projectId,
-				userTier: credentials.userTier,
 				endpoint,
 				signal: options.signal,
 			});

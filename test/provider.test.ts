@@ -154,7 +154,7 @@ describe("request shape", () => {
 		// The captured agy 1.5.26 header set, plus the Claude 4.x thinking beta; Go adds Accept-Encoding.
 		expect([...call.headers.keys()].sort()).toEqual(["anthropic-beta", "authorization", "content-type", "user-agent"]);
 		expect(call.headers.get("user-agent")).toMatch(
-			/^antigravity\/cli\/1\.6\.0 \(aidev_client; os_type=\w+; arch=\w+; cl=1046865824; auth_method=consumer\)$/,
+			/^antigravity\/cli\/1\.6\.1 \(aidev_client; os_type=\w+; arch=\w+; cl=1048171266; auth_method=consumer\)$/,
 		);
 		expect(Object.keys(body).sort()).toEqual(["model", "project", "request", "requestId", "userAgent"]);
 		expect(body.userAgent).toBe("antigravity");
@@ -187,7 +187,7 @@ describe("request shape", () => {
 			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), context, { apiKey: apiKey(), reasoning: "low" as never }).result();
 			const call = calls[0]!;
 			const body = call.body as Record<string, any>;
-			expect(call.headers.get("user-agent")).toMatch(/^antigravity\/hub\/1\.6\.0 \(aidev_client; os_type=\w+; arch=\w+; cl=1047239238\)$/);
+			expect(call.headers.get("user-agent")).toMatch(/^antigravity\/hub\/1\.6\.1 \(aidev_client; os_type=\w+; arch=\w+; cl=1047239238\)$/);
 			expect(call.headers.get("x-cloudaicompanion-trace-id")).toMatch(/^[0-9a-f]{32}$/);
 			expect(call.headers.get("x-aicode-request-id")).toBe(body.requestId);
 			expect(body.userAgent).toBe(call.headers.get("user-agent"));
@@ -424,16 +424,17 @@ describe("discovery", () => {
 			"gemini-3.1-flash-lite": { displayName: "Gemini 3.1 Flash Lite" },
 			"gemini-3-pro-image": { displayName: "Gemini 3 Pro Image" },
 			"gemini-4-argon-disabled": { disabled: true },
+			"gemini-4-neon-high": { displayName: "Gemini Neon (High)", model: "MODEL_PLACEHOLDER_M532", thinkingLevel: 3, isInternal: true },
 			chat_20706: { displayName: "internal" },
 			"gemini-3-flash": {},
 		},
 		imageGenerationModelIds: ["gemini-3-pro-image"],
 	})!;
 
-	it("collapses tier SKUs, fills unknown capabilities from the bundled row, and drops dead rows", () => {
+	it("collapses tier SKUs, fills unknown capabilities from the bundled row, keeps internal rows, and drops dead rows", () => {
 		const roster = buildDiscoveredRoster(payload, "https://daily-cloudcode-pa.googleapis.com");
 		const ids = roster.models.map(model => model.id).sort();
-		expect(ids).toEqual(["claude-opus-5-5", "gemini-3-pro-image", "gemini-3.1-flash-lite"]);
+		expect(ids).toEqual(["claude-opus-5-5", "gemini-3-pro-image", "gemini-3.1-flash-lite", "gemini-4-neon"]);
 		expect(roster.routing["claude-opus-5-5"]?.effortRouting).toMatchObject({ low: "claude-opus-5-5-low", high: "claude-opus-5-5-high" });
 		expect(roster.profiles["claude-opus-5-5-high"]).toEqual({ modelEnum: "MODEL_PLACEHOLDER_M402", maxOutputTokens: 128000, thinkingLevel: "HIGH" });
 		const lite = roster.models.find(model => model.id === "gemini-3.1-flash-lite")!;
@@ -441,6 +442,12 @@ describe("discovery", () => {
 		expect(lite.reasoning).toBe(true);
 		const image = roster.models.find(model => model.id === "gemini-3-pro-image")!;
 		expect(image).toMatchObject({ kind: "image", api: "google-generative-ai" });
+	});
+
+	it("asks for the roster with the project alone, naming no tier, as agy does", async () => {
+		const { calls } = recordGoogleRequests(() => Response.json({ models: {} }));
+		await fetchAntigravityModels(apiKey(0, { userTier: "standard-tier" }));
+		expect(calls.map(call => call.body)).toEqual([{ project: "project-0" }]);
 	});
 
 	it("refreshes nothing: an expired token or a cooling provider sends no request", async () => {

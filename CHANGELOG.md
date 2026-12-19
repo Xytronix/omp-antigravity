@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.15
+
+- The model list request names no plan tier and no request id, only the project, as agy 1.6.1 sends it. Accounts whose stored tier is not their paid plan (Google AI Pro and Ultra sign-ins report `free-tier` or `standard-tier` there) were given the roster of that tier, so paid models such as Gemini 4 Neon and Gemini 4 Carbon were missing.
+- Models the account's roster marks internal are listed, as agy lists them. Models it marks unavailable on the account's plan stay hidden.
+- The offline fallback agy CLI version is 1.6.1. It applies only when the update manifest cannot be reached.
+- The helper builds are unchanged.
+
 ## 0.1.14
 
 - The extension loads again in the compiled omp binary installed from the plugin marketplace, where 0.1.12 and 0.1.13 failed with "Cannot find package '@oh-my-pi/pi-ai'". It still loads when omp runs from source on Bun 1.5.

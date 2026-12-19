@@ -46,7 +46,7 @@ export interface AntigravityModelWireProfile {
 /** Offline fallback hub (IDE) release: the update manifest's latest on 2026-12-18. */
 export const DEFAULT_ANTIGRAVITY_VERSION = "2.41.3";
 /** Offline fallback agy CLI release: the update manifest's latest on 2026-12-18. */
-export const DEFAULT_ANTIGRAVITY_CLI_VERSION = "1.6.0";
+export const DEFAULT_ANTIGRAVITY_CLI_VERSION = "1.6.1";
 
 const ANTIGRAVITY_HUB_MANIFEST_URL =
 	"https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml";
@@ -209,7 +209,7 @@ const SUBCLIENTS: Readonly<Record<AntigravitySubclient, SubclientProfile>> = {
 	cli: {
 		token: "antigravity/cli",
 		defaultVersion: DEFAULT_ANTIGRAVITY_CLI_VERSION,
-		defaultCl: "1046865824",
+		defaultCl: "1048171266",
 		lookup: cliVersionLookup,
 	},
 };

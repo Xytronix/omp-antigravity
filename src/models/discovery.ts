@@ -105,25 +105,12 @@ export function parseAntigravityDiscoveryResponse(value: unknown): AntigravityDi
 }
 
 /**
- * `fetchAvailableModels` body (2.34.0 `FetchAvailableModelsRequest`): `project`
- * (ANTIGRAVITY_PROJECT_ID wins), a native-shaped `requestId`, `entitlement` only
- * when a tier is known, `location` only when set. Nothing is guessed.
+ * `fetchAvailableModels` body: `{project}` alone (ANTIGRAVITY_PROJECT_ID wins),
+ * as agy 1.6.1 sends it for every plan; omitted when no project is known.
  */
-export function buildAntigravityFetchModelsBody(options: {
-	projectId?: string;
-	userTier?: string;
-	location?: string;
-	requestId?: string;
-}): Record<string, unknown> {
-	const project = process.env.ANTIGRAVITY_PROJECT_ID || options.projectId;
-	const userTier = options.userTier || process.env.PI_AI_ANTIGRAVITY_USER_TIER || process.env.AICODE_USER_TIER;
-	const location = options.location || process.env.PI_AI_ANTIGRAVITY_LOCATION;
-	return {
-		...(project ? { project } : {}),
-		requestId: options.requestId ?? `agent/${crypto.randomUUID()}/${Date.now()}/${crypto.randomUUID()}/1`,
-		...(userTier ? { entitlement: { userTier } } : {}),
-		...(location ? { location } : {}),
-	};
+export function buildAntigravityFetchModelsBody(projectId: string | undefined): Record<string, unknown> {
+	const project = process.env.ANTIGRAVITY_PROJECT_ID || projectId;
+	return project ? { project } : {};
 }
 
 export type DiscoveryResponse =
@@ -134,7 +121,6 @@ export type DiscoveryResponse =
 export async function fetchAntigravityDiscoveryResponse(options: {
 	token: string;
 	projectId?: string;
-	userTier?: string;
 	endpoint?: string;
 	signal?: AbortSignal;
 }): Promise<DiscoveryResponse | null> {
@@ -150,7 +136,7 @@ export async function fetchAntigravityDiscoveryResponse(options: {
 				"Content-Type": "application/json",
 				...getAntigravityHeaders(),
 			},
-			body: JSON.stringify(buildAntigravityFetchModelsBody(options)),
+			body: JSON.stringify(buildAntigravityFetchModelsBody(options.projectId)),
 			signal: options.signal,
 		});
 	} catch {
@@ -203,8 +189,8 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
 	const specs: ModelSpec<Api>[] = [];
 	for (const [modelId, model] of Object.entries(payload.models ?? {})) {
 		if (Object.hasOwn(DISCOVERY_DENYLIST, modelId) || Object.hasOwn(EXCLUDED_MODEL_IDS, modelId)) continue;
-		// Internal rows and rows the backend marks unavailable 404 on inference.
-		if (model.isInternal === true || model.disabled === true) continue;
+		// Rows the backend marks unavailable 404 on inference; agy hides them too, but offers `isInternal` rows.
+		if (model.disabled === true) continue;
 		const familyId = familyForWireId(modelId)?.id ?? modelId;
 		const reference = STATIC_BY_ID.get(familyId);
 		const supportsImages = model.supportsImages ?? reference?.input.includes("image") ?? false;
@@ -295,7 +281,6 @@ async function discoverRoster(credentials: ParsedCredentials, signal: AbortSigna
 	const response = await fetchAntigravityDiscoveryResponse({
 		token: credentials.accessToken,
 		projectId: credentials.projectId,
-		userTier: credentials.userTier,
 		signal,
 	});
 	if (!response) throw new Error("google-antigravity discovery failed");
