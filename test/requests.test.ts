@@ -31,7 +31,6 @@ import {
 	expectCapturedHeaders,
 	QUOTA_RESET_BODY,
 	recordGoogleRequests,
-	sseResponse,
 	useTempStateDir,
 	withEnv,
 } from "./helpers";
@@ -125,33 +124,33 @@ describe("image requests", () => {
 	const generate = (model: Model<Api>) => generateAntigravityImage(model, { prompt: "a cat" }, { apiKey: apiKey() });
 
 	it("send only the image request, for the SKU the stored roster names", async () => {
-		const { calls } = recordGoogleRequests(() => sseResponse([IMAGE_CHUNK]));
+		const { calls } = recordGoogleRequests(() => Response.json(IMAGE_CHUNK));
 		const result = await generate(antigravityModel("gemini-3-pro-image"));
 		expect(result.images).toHaveLength(1);
-		expect(calls.map(call => pathOf(call.url))).toEqual(["/v1internal:streamGenerateContent"]);
+		expect(calls.map(call => pathOf(call.url))).toEqual(["/v1internal:generateContent"]);
 		expect((calls[0]!.body as { model: string }).model).toBe("gemini-3-pro-image");
 		expectCapturedHeaders(calls[0]!, "access-0");
 	});
 
 	it("fetch the roster and retry its image SKU once the stored one 404s", async () => {
-		const responses = [new Response("{}", { status: 404 }), Response.json(ROSTER), sseResponse([IMAGE_CHUNK])];
+		const responses = [new Response("{}", { status: 404 }), Response.json(ROSTER), Response.json(IMAGE_CHUNK)];
 		const { calls } = recordGoogleRequests(index => responses[index]!);
 		await generate(antigravityModel("gemini-3-pro-image"));
 		expect(calls.map(call => pathOf(call.url))).toEqual([
-			"/v1internal:streamGenerateContent",
+			"/v1internal:generateContent",
 			"/v1internal:fetchAvailableModels",
-			"/v1internal:streamGenerateContent",
+			"/v1internal:generateContent",
 		]);
 		expect((calls[2]!.body as { model: string }).model).toBe("gemini-3.1-flash-image");
 	});
 
 	it("ask a configured host for its image SKU first", async () => {
-		const responses = [Response.json(ROSTER), sseResponse([IMAGE_CHUNK])];
+		const responses = [Response.json(ROSTER), Response.json(IMAGE_CHUNK)];
 		const { calls } = recordGoogleRequests(index => responses[index]!);
 		await generate({ ...antigravityModel("gemini-3-pro-image"), baseUrl: "https://proxy.example.test/" });
 		expect(calls.map(call => call.url)).toEqual([
 			"https://proxy.example.test/v1internal:fetchAvailableModels",
-			"https://proxy.example.test/v1internal:streamGenerateContent?alt=sse",
+			"https://proxy.example.test/v1internal:generateContent",
 		]);
 		expect((calls[1]!.body as { model: string }).model).toBe("gemini-3.1-flash-image");
 	});

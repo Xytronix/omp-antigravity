@@ -39,7 +39,6 @@ import type {
 	Model,
 	ProviderSessionState,
 	StreamOptions,
-	TextContent,
 	Tool,
 	ToolCall,
 } from "@oh-my-pi/pi-ai/types";
@@ -90,7 +89,6 @@ const BASE_DELAY_MS = 1000;
 const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 300_000;
 const FIRST_EVENT_TIMEOUT_ERROR = "Cloud Code Assist stream timed out while waiting for the first event";
 const RATE_LIMIT_BUDGET_MS = 5 * 60 * 1000;
-const CLAUDE_THINKING_BETA_HEADER = "interleaved-thinking-2025-05-14";
 const UNATTRIBUTED_COOLDOWN_REASON = "Cloud Code Assist refused a request without naming a quota";
 
 /**
@@ -425,8 +423,9 @@ export interface GoogleGeminiCliOptions extends StreamOptions {
  * UUIDs (`agentId` doubles as `labels.cascade_id`/`root_cascade_id`);
  * `stepIndex` is the last requestId step (monotonic); `requestCount` counts
  * envelopes already built for the trajectory (`labels.request_id` suffix);
- * `lastExecutionId` is the prior response id echoed as
- * `labels.last_execution_id`.
+ * `lastExecutionId` is the prior response id, echoed as
+ * `labels.last_execution_id` on a new user turn (agy 1.6.1 sends none on a
+ * tool-result continuation).
  */
 export interface AntigravityEnvelopeIdentity {
 	agentId: string;
@@ -534,7 +533,6 @@ interface CloudCodeAssistRequest {
 	requestType?: string;
 	userAgent?: string;
 	requestId?: string;
-	enabledCreditTypes?: string[];
 }
 
 interface CloudCodeAssistResponseChunk {
@@ -656,7 +654,6 @@ export const streamAntigravity = (
 				projectId,
 				options,
 				accountKey,
-				parsedCredentials.userTier,
 				toolNames,
 			);
 			const replacementPayload = await options?.onPayload?.(requestBody, model);
@@ -671,16 +668,14 @@ export const streamAntigravity = (
 			// auth routes; with the user OAuth token used here they would be wrong.
 			// `X-Goog-Ext-525006001-Bin` (a service-tier proto path) is unverified
 			// on user-OAuth requests, so it goes out only when
-			// PI_AI_ANTIGRAVITY_SERVICE_TIER names the full path. The Claude 4.x
-			// thinking beta (not in the Gemini capture) gates Claude 4.x thinking on
-			// this route and stays.
+			// PI_AI_ANTIGRAVITY_SERVICE_TIER names the full path. agy sends no
+			// `anthropic-beta` either, not even on a Claude 4.x thinking model.
 			const antigravityServiceTier = process.env.PI_AI_ANTIGRAVITY_SERVICE_TIER;
 			const requestHeaders: Record<string, string> = {
 				...antigravityHeaders(accessToken),
 				...(antigravityServiceTier
 					? { "X-Goog-Ext-525006001-Bin": encodeAntigravityServiceTierHeader(antigravityServiceTier) }
 					: {}),
-				...(traits.claudeThinkingBetaHeader && model.reasoning ? { "anthropic-beta": CLAUDE_THINKING_BETA_HEADER } : {}),
 				...options?.headers,
 			};
 			if (options?.headers) {
@@ -1225,15 +1220,6 @@ function formatSignedDecimalSessionId(value: bigint): string {
 	return `-${value.toString()}`;
 }
 
-function deriveSignedDecimalFromHash(text: string): string {
-	const digest = Bun.SHA256.hash(text);
-	let value = 0n;
-	for (let index = 0; index < 8; index += 1) {
-		value = (value << 8n) | BigInt(digest[index] ?? 0);
-	}
-	return formatSignedDecimalSessionId(value & INT63_MASK);
-}
-
 function randomBoundedInt63(maxExclusive: bigint): bigint {
 	while (true) {
 		const bytes = randomBytes(8);
@@ -1250,36 +1236,6 @@ function randomBoundedInt63(maxExclusive: bigint): bigint {
 
 function randomSignedDecimalSessionId(): string {
 	return formatSignedDecimalSessionId(randomBoundedInt63(ANTIGRAVITY_RANDOM_BOUND));
-}
-
-function getFirstUserTextForAntigravitySession(context: Context): string | undefined {
-	for (const message of context.messages) {
-		if (message.role !== "user") {
-			continue;
-		}
-
-		if (typeof message.content === "string") {
-			return message.content;
-		}
-
-		if (Array.isArray(message.content)) {
-			const firstTextPart = message.content.find((item): item is TextContent => item.type === "text");
-			return firstTextPart?.text;
-		}
-
-		return undefined;
-	}
-
-	return undefined;
-}
-
-function deriveAntigravitySessionId(context: Context): string {
-	const text = getFirstUserTextForAntigravitySession(context);
-	if (text && text.trim().length > 0) {
-		return deriveSignedDecimalFromHash(text);
-	}
-
-	return randomSignedDecimalSessionId();
 }
 
 function normalizeAntigravityTools(
@@ -1344,7 +1300,7 @@ function buildAntigravityRequestEnvelope(
 	}
 	const agentId = state?.agentId ?? randomUUID();
 	const trajectoryId = state?.trajectoryId ?? newAntigravityTrajectoryId();
-	const sessionId = state?.sessionId ?? deriveAntigravitySessionId(context);
+	const sessionId = state?.sessionId ?? randomSignedDecimalSessionId();
 	const step = state?.stepIndex ?? contextSteps;
 	const requestId = `agent/${agentId}/${Date.now()}/${trajectoryId}/${step}`;
 	// agy labels what the cascade has used so far, not just the serving model:
@@ -1358,7 +1314,7 @@ function buildAntigravityRequestEnvelope(
 	const usedClaude = String(usedClasses.has("anthropic"));
 	const labels: Record<string, string> = {};
 	labels.cascade_id = agentId;
-	if (state?.lastExecutionId) labels.last_execution_id = state.lastExecutionId;
+	if (state?.lastExecutionId && context.messages.at(-1)?.role === "user") labels.last_execution_id = state.lastExecutionId;
 	labels.last_step_index = String(step - 1);
 	if (profile?.modelEnum !== undefined) labels.model_enum = profile.modelEnum;
 	labels.request_id = `${trajectoryId}-${requestIndex}`;
@@ -1371,26 +1327,6 @@ function buildAntigravityRequestEnvelope(
 	return { sessionId, requestId, labels };
 }
 
-/** Free tier id `loadCodeAssist` reports (`currentTier.id`). */
-const ANTIGRAVITY_FREE_TIER_ID = "free-tier";
-
-/**
- * Top-level `enabledCreditTypes` for an Antigravity envelope. The 2.34.0
- * envelope proto gained the repeated enum `enabled_credit_types`, whose only
- * value is `GOOGLE_ONE_AI`; when the native client sets it, and which tiers
- * it applies to, is unverified. omp sends it only for an account whose
- * reported tier is known and not `free-tier` (a Google One AI plan is a paid
- * tier), or exactly the values PI_AI_ANTIGRAVITY_CREDIT_TYPES lists
- * (comma-separated); a free or unknown tier sends nothing.
- */
-function getAntigravityEnabledCreditTypes(userTier: string | undefined): string[] | undefined {
-	const override = process.env.PI_AI_ANTIGRAVITY_CREDIT_TYPES?.split(",")
-		.map(value => value.trim())
-		.filter(value => value.length > 0);
-	if (override && override.length > 0) return override;
-	return userTier && userTier !== ANTIGRAVITY_FREE_TIER_ID ? ["GOOGLE_ONE_AI"] : undefined;
-}
-
 export function buildRequest(
 	model: Model<Api>,
 	context: Context,
@@ -1398,8 +1334,6 @@ export function buildRequest(
 	options: GoogleGeminiCliOptions = {},
 	/** Serving credential's account key; selects its discovered Antigravity request constants. */
 	accountKey?: string,
-	/** Serving credential's reported tier id; gates Antigravity `enabledCreditTypes`. */
-	userTier?: string,
 	/** Opt-in agy tool names for declarations and replayed calls (`tool-names.ts`). */
 	toolNames?: AgyToolNameCodec,
 ): CloudCodeAssistRequest {
@@ -1413,7 +1347,23 @@ export function buildRequest(
 	let contents = convertMessages(
 		googleWireModel(model, traits),
 		toolNames ? { ...history, messages: toolNames.messages(history.messages) } : history,
-	);
+	).map(content => {
+		// As agy 1.6.1 sends them (captured): the call id first in function calls
+		// and responses, and tool results as a content of their own with role `model`.
+		const parts = content.parts?.map(part => {
+			if (part.functionCall) {
+				const { id, ...call } = part.functionCall;
+				return { ...part, functionCall: { ...(id === undefined ? {} : { id }), ...call } };
+			}
+			if (part.functionResponse) {
+				const { id, ...response } = part.functionResponse;
+				return { ...part, functionResponse: { ...(id === undefined ? {} : { id }), ...response } };
+			}
+			return part;
+		});
+		const role = parts?.length && parts.every(part => part.functionResponse) ? "model" : content.role;
+		return { ...content, role, parts } as Content;
+	});
 	// Cloud Code Assist matches its refusal fingerprints against the
 	// systemInstruction field alone: the prompt it refuses there passes
 	// unchanged as first-turn user content. The whole system prompt goes to
@@ -1511,17 +1461,8 @@ export function buildRequest(
 				contents.push({ role: "user", parts: [{ text: forcedToolDirective }] });
 			}
 		}
-		// With the tool choice left to the model agy 1.6.1 sends no toolConfig
-		// on Gemini (captured); Claude's VALIDATED follows.
-	}
-
-	// Claude on Antigravity always forces VALIDATED, even with no tools declared.
-	if (traits.claudeToolMode) {
-		request.toolConfig = {
-			functionCallingConfig: {
-				mode: "VALIDATED" as FunctionCallingConfigMode,
-			},
-		};
+		// With the tool choice left to the model agy 1.6.1 sends no toolConfig,
+		// on Gemini and Claude alike (captured).
 	}
 
 	const wireModelId = options.requestModelId ?? routingFor(model.id)?.requestModelId ?? model.id;
@@ -1568,19 +1509,15 @@ export function buildRequest(
 	}
 	request.sessionId = envelope.sessionId;
 	if (contextMove) reportSystemContextMove(options.sessionId ?? envelope.sessionId, contextMoveSize);
-	const enabledCreditTypes = getAntigravityEnabledCreditTypes(userTier);
 	// Key by key and in order the captured agy 1.6.1 requests
 	// (test/golden.test.ts). Kept divergences: agy also sends top-level
 	// `requestType: "agent"`, which is omitted (sending it drew false 429s), and
 	// its `systemInstruction`, which travels in the first user turn instead.
-	// `enabledCreditTypes` stays tier-gated: the captures' accounts reported no
-	// paid tier, so whether agy sends it there is unknown.
 	return {
 		project: projectId,
 		requestId: envelope.requestId,
 		request,
 		model: wireModelId,
 		userAgent: ANTIGRAVITY_ENVELOPE_USER_AGENT,
-		...(enabledCreditTypes ? { enabledCreditTypes } : {}),
 	};
 }

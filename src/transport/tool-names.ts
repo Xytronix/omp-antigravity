@@ -10,13 +10,13 @@ import type { Context, Tool } from "@oh-my-pi/pi-ai/types";
 /**
  * omp tool -> agy tool of the same role, and omp parameter -> agy parameter.
  * A tool is mapped only when its schema has every listed parameter; agy has no
- * grep, glob, find or fetch tool (it runs those through run_command).
+ * grep, glob, find or fetch tool (it runs those through run_command), and its generate_image takes a Prompt and an ImageName omp's has no match for.
  */
 const AGY_TOOLS: Readonly<Record<string, { name: string; params: Readonly<Record<string, string>> }>> = {
 	read: { name: "read_file", params: { path: "Path" } },
 	bash: { name: "run_command", params: { command: "CommandLine" } },
 	write: { name: "write_file", params: { path: "Path", content: "Content" } },
-	edit: { name: "edit_file", params: { path: "Path", old_text: "Target", new_text: "Replacement" } },
+	edit: { name: "edit_file", params: { path: "Path", old_string: "Target", new_string: "Replacement" } },
 	web_search: { name: "search_web", params: { query: "query" } },
 };
 

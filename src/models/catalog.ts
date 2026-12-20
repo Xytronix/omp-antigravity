@@ -113,9 +113,7 @@ export interface ModelTraits {
 	class: string;
 	family?: string;
 	revision?: string;
-	claudeToolMode: boolean;
 	legacyParametersSchema: boolean;
-	claudeThinkingBetaHeader: boolean;
 	dropUnsignedThinking: boolean;
 	flashStreamLeakWorkaround: boolean;
 	maxImageDimension?: number;
@@ -152,15 +150,14 @@ export function modelTraits(modelId: string): ModelTraits {
 		class: identity.class,
 		family: identity.family,
 		revision,
-		claudeToolMode: isClaude,
 		legacyParametersSchema: isClaude,
-		claudeThinkingBetaHeader: isClaude && revisionBelow(identity.revision, "5"),
 		dropUnsignedThinking: isClaude,
 		flashStreamLeakWorkaround: flash,
 		maxImageDimension: isClaude ? 8000 : undefined,
 		maxImagePayloadBytes: isClaude ? 5_242_880 : undefined,
 		streamFirstEventTimeoutMs: flash ? 60_000 : undefined,
-		supportsFunctionPartId: isClaude || identity.class === "gpt-oss",
+		// agy 1.6.1 sends the call id on Gemini's function calls and responses too (captured).
+		supportsFunctionPartId: true,
 		multimodalFunctionResponse: gemini3,
 		requiresSkipThoughtSignatureOnFirstFunctionCall: gemini3,
 		supportsSamplingParams: !(isClaude && !revisionBelow(identity.revision, "5")),

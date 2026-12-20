@@ -192,7 +192,7 @@ describe("prompt hygiene", () => {
 });
 
 describe("request shape", () => {
-	it("builds the Antigravity envelope, headers, and Claude tool mode", async () => {
+	it("builds the Antigravity envelope, headers, and Claude request", async () => {
 		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
 		const result = await streamSimpleAntigravity(
 			antigravityModel("claude-sonnet-4-6"),
@@ -203,8 +203,8 @@ describe("request shape", () => {
 		const call = calls[0]!;
 		const body = call.body as Record<string, any>;
 		expect(call.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse");
-		// The captured agy header set, plus the Claude 4.x thinking beta; Go adds Accept-Encoding.
-		expect([...call.headers.keys()].sort()).toEqual(["anthropic-beta", "authorization", "content-type", "user-agent"]);
+		// The captured agy header set, on Claude as on Gemini; Go adds Accept-Encoding.
+		expect([...call.headers.keys()].sort()).toEqual(["authorization", "content-type", "user-agent"]);
 		expect(call.headers.get("user-agent")).toMatch(
 			/^antigravity\/cli\/1\.6\.1 \(aidev_client; os_type=\w+; arch=\w+; cl=1048171266; auth_method=consumer\)$/,
 		);
@@ -227,7 +227,7 @@ describe("request shape", () => {
 			"used_non_gemini_model",
 		]);
 		expect(body.request.labels.used_claude).toBe("true");
-		expect(body.request.toolConfig).toEqual({ functionCallingConfig: { mode: "VALIDATED" } });
+		expect(body.request.toolConfig).toBeUndefined();
 		expect(body.request.tools[0].functionDeclarations[0].parameters).toBeDefined();
 		expect(body.request.systemInstruction).toBeUndefined();
 	});

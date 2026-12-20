@@ -83,7 +83,7 @@ describe("agy tool names", () => {
 				["edit", { input: "y" }],
 			]),
 		);
-		// edit has no clean agy counterpart (its schema is not path/old_text/new_text), grep has none at all;
+		// edit has no clean agy counterpart (its schema is not path/old_string/new_string), grep has none at all;
 		// the other extension's `read_file` steps aside for omp's read.
 		expect(sent.declarations.map(tool => tool.name)).toEqual(["read_file", "run_command", "edit", "grep", "omp_read_file"]);
 		expect(Object.keys(sent.declarations[0]!.parameters.properties)).toEqual(["Path"]);

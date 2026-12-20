@@ -1,18 +1,20 @@
 /**
  * Image generation through Cloud Code Assist. The account's roster names its image SKU
- * (`imageGenerationModelIds`); the request is a one-shot `streamGenerateContent`
- * with `responseModalities: ["IMAGE"]`. Failures go through the same
- * classifier as chat: an unattributed 429 is never retried and trips the
- * provider cooldown. Requests go straight to Google's daily Cloud Code Assist
- * host, with no failover host.
+ * (`imageGenerationModelIds`); the request is the one agy 1.6.1 sends for its
+ * generate_image tool (captured): a non-streaming `generateContent` with
+ * `requestType: "image_gen"`, the prompt before any input images, and no system
+ * instruction or safety settings. Failures go through the same classifier as
+ * chat: an unattributed 429 is never retried and trips the provider cooldown.
+ * Requests go straight to Google's daily Cloud Code Assist host, with no
+ * failover host.
  */
+import { randomUUID } from "node:crypto";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "@oh-my-pi/pi-ai/images";
 import { mapGoogleUsage } from "@oh-my-pi/pi-ai/providers/google-shared";
 import type { UsageMetadata } from "@oh-my-pi/pi-ai/providers/google-types";
 import type { Api, Model, Usage } from "@oh-my-pi/pi-ai/types";
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
-import { readSseJson } from "@oh-my-pi/pi-utils";
 import { ANTIGRAVITY_ENVELOPE_USER_AGENT, antigravityHeaders, ensureAntigravityVersion } from "./client-identity";
 import { ANTIGRAVITY_DAILY_ENDPOINT, PROVIDER_ID } from "./constants";
 import { providerCooldowns } from "./cooldown";
@@ -24,10 +26,7 @@ import { fetchAntigravityDiscoveryResponse } from "./models/discovery";
 import { routingFor } from "./models/wire-state";
 import { scrubPromptText } from "./prompt-hygiene";
 
-const IMAGE_SYSTEM_INSTRUCTION =
-	"You are an AI image generator. Generate images based on user descriptions. Focus on creating high-quality, visually appealing images that match the user's request.";
-
-interface AntigravityChunk {
+interface AntigravityImageResponse {
 	response?: {
 		candidates?: Array<{
 			content?: { parts?: Array<{ text?: string; inlineData?: { data?: string; mimeType?: string } }> };
@@ -66,55 +65,42 @@ export function buildImageRequest(
 	model: string,
 	projectId: string,
 ): Record<string, unknown> {
-	const parts: Array<{ text?: string; inlineData?: GeneratedImage }> = (request.inputImages ?? []).map(image => ({
-		inlineData: image,
-	}));
-	// The prompt is user text and gets chat's fingerprint rewrite.
-	parts.push({ text: scrubPromptText(request.prompt) });
+	const parts: Array<{ text?: string; inlineData?: GeneratedImage }> = [
+		// The prompt is user text and gets chat's fingerprint rewrite.
+		{ text: scrubPromptText(request.prompt) },
+		...(request.inputImages ?? []).map(image => ({ inlineData: { mimeType: image.mimeType, data: image.data } })),
+	];
 	const imageConfig =
-		request.aspectRatio || request.imageSize ? { aspectRatio: request.aspectRatio, imageSize: request.imageSize } : undefined;
+		request.aspectRatio || request.imageSize
+			? { ...(request.aspectRatio ? { aspectRatio: request.aspectRatio } : {}), ...(request.imageSize ? { imageSize: request.imageSize } : {}) }
+			: undefined;
 	return {
 		project: projectId,
-		model,
+		// agy's is `image_gen/<ms>/<trajectory>/<step>` within its conversation; a standalone request is step 1.
+		requestId: `image_gen/${Date.now()}/${randomUUID()}/1`,
 		request: {
 			contents: [{ role: "user", parts }],
-			systemInstruction: { parts: [{ text: IMAGE_SYSTEM_INSTRUCTION }] },
-			generationConfig: {
-				responseModalities: ["IMAGE"],
-				...(imageConfig ? { imageConfig } : {}),
-				candidateCount: request.count ?? 1,
-			},
-			safetySettings: [
-				{ category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_ONLY_HIGH" },
-				{ category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_ONLY_HIGH" },
-				{ category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_ONLY_HIGH" },
-				{ category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_ONLY_HIGH" },
-				{ category: "HARM_CATEGORY_CIVIC_INTEGRITY", threshold: "BLOCK_ONLY_HIGH" },
-			],
+			generationConfig: { candidateCount: request.count ?? 1, ...(imageConfig ? { imageConfig } : {}) },
 		},
-		requestId: `agent-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
+		model,
 		userAgent: ANTIGRAVITY_ENVELOPE_USER_AGENT,
+		requestType: "image_gen",
 	};
 }
 
-async function parseSse(model: Model<Api>, response: Response, signal?: AbortSignal): Promise<ImageGenerationResult> {
-	if (!response.body) {
-		throw new AIError.ProviderResponseError("Antigravity image response has no body", { kind: "empty-body" });
-	}
+async function parseImageResponse(model: Model<Api>, response: Response): Promise<ImageGenerationResult> {
+	const body = (await response.json()) as AntigravityImageResponse;
 	const images: GeneratedImage[] = [];
 	const texts: string[] = [];
-	let wireUsage: UsageMetadata | undefined;
-	for await (const chunk of readSseJson<AntigravityChunk>(response.body, signal)) {
-		for (const candidate of chunk.response?.candidates ?? []) {
-			for (const part of candidate.content?.parts ?? []) {
-				if (part.text) texts.push(part.text);
-				if (part.inlineData?.data && part.inlineData.mimeType) {
-					images.push({ data: part.inlineData.data, mimeType: part.inlineData.mimeType });
-				}
+	for (const candidate of body.response?.candidates ?? []) {
+		for (const part of candidate.content?.parts ?? []) {
+			if (part.text) texts.push(part.text);
+			if (part.inlineData?.data && part.inlineData.mimeType) {
+				images.push({ data: part.inlineData.data, mimeType: part.inlineData.mimeType });
 			}
 		}
-		wireUsage = chunk.response?.usageMetadata ?? wireUsage;
 	}
+	const wireUsage = body.response?.usageMetadata;
 	const usage = wireUsage ? mapGoogleUsage(wireUsage) : emptyUsage();
 	if (wireUsage && !wireUsage.totalTokenCount) {
 		usage.totalTokens =
@@ -152,7 +138,7 @@ export async function generateAntigravityImage(
 			};
 			const send = (targetModel: string): Promise<Response> => {
 				const body = buildImageRequest(request, targetModel, credentials.projectId);
-				return googleFetch(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
+				return googleFetch(`${endpoint}/v1internal:generateContent`, {
 					method: "POST",
 					headers: antigravityHeaders(credentials.accessToken),
 					body: JSON.stringify(body),
@@ -188,5 +174,5 @@ export async function generateAntigravityImage(
 		},
 		{ signal: options.signal },
 	);
-	return parseSse(model, response, options.signal);
+	return parseImageResponse(model, response);
 }
