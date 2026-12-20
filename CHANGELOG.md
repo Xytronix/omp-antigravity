@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.21
+
+- Requests claim only agy releases whose build number was read from the released binary, and always with that release's own number. When agy's update feed names a newer release, the newest known one is sent (noted once in the log) until an update of the extension adds it, instead of the new version with the old build number. `PI_AI_ANTIGRAVITY_VERSION` now sends the build number of the pinned release.
+- The helper builds are unchanged.
+
 ## 0.1.20
 
 - Two omp processes signed in to different accounts no longer drop each other's model details from the shared `models.json`: each records its account into the file as it is on disk, under a short lock, instead of rewriting it from the copy it read at start. The cooldown file is updated the same way.

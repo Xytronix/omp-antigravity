@@ -53,7 +53,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 | `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files and the helper |
 | `OMP_ANTIGRAVITY_HELPER` | Run this helper build instead of the downloaded one |
 | `OMP_ANTIGRAVITY_REFRESH` | When access tokens are refreshed: `session` (default) 5 minutes before they expire, for the account an omp session uses while it uses the provider, with its model list fetched at session start and every 6 minutes; `always` whenever omp asks, for every stored account, in and outside sessions; `off` only when a chat request needs a fresh token |
-| `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version |
+| `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version (sent with that release's build number) |
 | `ANTIGRAVITY_PROJECT_ID` | Use a specific Google Cloud project |
 
 ## Development

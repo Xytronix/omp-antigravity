@@ -2,13 +2,15 @@
  * Shared state across omp processes, the identity a host reports, and which
  * requests images, usage probes and sign-in send.
  */
-import { afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Api, Model } from "@oh-my-pi/pi-ai/types";
+import { logger } from "@oh-my-pi/pi-utils";
 import {
 	getAntigravityCliManifestKey,
 	getAntigravityPlatform,
+	ensureAntigravityVersion,
 	getAntigravityUserAgent,
 	resetAntigravityVersionForTest,
 } from "../src/client-identity";
@@ -200,7 +202,7 @@ describe("usage probes", () => {
 });
 
 describe("client version in a fresh process", () => {
-	const MANIFEST = { version: "1.6.9", url: "https://example.test/agy", sha512: "x" };
+	const MANIFEST = { version: "1.6.0", url: "https://example.test/agy", sha512: "x" };
 	const fresh = <T>(run: () => Promise<T>) => withEnv({ PI_AI_ANTIGRAVITY_VERSION: undefined }, run);
 
 	it("is resolved before the first usage probe", async () => {
@@ -208,7 +210,7 @@ describe("client version in a fresh process", () => {
 		await fresh(() => probe("a"));
 		expect(calls[0]!.url).toContain("auto-updater");
 		expect(pathOf(calls[1]!.url)).toBe("/v1internal:retrieveUserQuotaSummary");
-		expect(calls[1]!.headers.get("User-Agent")).toStartWith("antigravity/cli/1.6.9 ");
+		expect(calls[1]!.headers.get("User-Agent")).toStartWith("antigravity/cli/1.6.0 ");
 	});
 
 	it("is resolved before sign-in's first control-plane call", async () => {
@@ -220,6 +222,38 @@ describe("client version in a fresh process", () => {
 		await fresh(() => discoverProject("token"));
 		expect(calls[0]!.url).toContain("auto-updater");
 		expect(calls.length).toBeGreaterThan(1);
-		for (const call of calls.slice(1)) expect(call.headers.get("User-Agent")).toStartWith("antigravity/cli/1.6.9 ");
+		for (const call of calls.slice(1)) expect(call.headers.get("User-Agent")).toStartWith("antigravity/cli/1.6.0 ");
+	});
+});
+
+describe("captured builds", () => {
+	/** The User-Agent once the update manifest reported `latest`, with `env` applied. */
+	async function userAgentAfter(latest: string, env: Record<string, string | undefined> = {}): Promise<string> {
+		recordGoogleRequests(() => Response.json({ version: latest, url: "https://example.test/agy", sha512: "x" }));
+		return withEnv({ PI_AI_ANTIGRAVITY_VERSION: undefined, PI_AI_ANTIGRAVITY_CL: undefined, ...env }, async () => {
+			await ensureAntigravityVersion();
+			return getAntigravityUserAgent();
+		});
+	}
+
+	it("adopt the manifest's release with its own cl when it is a captured build", async () => {
+		expect(await userAgentAfter("1.6.0")).toMatch(/^antigravity\/cli\/1\.6\.0 \(.*; cl=1046865824;/);
+	});
+
+	it("send the newest captured build, logged once, while the manifest names a release without one", async () => {
+		const warn = spyOn(logger, "warn");
+		try {
+			expect(await userAgentAfter("1.7.0")).toMatch(/^antigravity\/cli\/1\.6\.1 \(.*; cl=1048171266;/);
+			expect(await userAgentAfter("1.7.0")).toMatch(/^antigravity\/cli\/1\.6\.1 /);
+			expect(warn.mock.calls.filter(([message]) => String(message).includes("antigravity/cli/1.7.0"))).toHaveLength(1);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("take the cl of a pinned PI_AI_ANTIGRAVITY_VERSION from the table, PI_AI_ANTIGRAVITY_CL replacing it", async () => {
+		const pinned = { PI_AI_ANTIGRAVITY_VERSION: "1.5.26" };
+		expect(await userAgentAfter("1.6.1", pinned)).toMatch(/^antigravity\/cli\/1\.5\.26 \(.*; cl=1038183979;/);
+		expect(await userAgentAfter("1.6.1", { ...pinned, PI_AI_ANTIGRAVITY_CL: "42" })).toMatch(/^antigravity\/cli\/1\.5\.26 \(.*; cl=42;/);
 	});
 });

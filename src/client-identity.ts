@@ -24,9 +24,11 @@
  *
  * The backend gates newer models on the client version, so the version tracks
  * the selected subclient's latest release through its public update manifest,
- * with the subclient's pinned release as the offline fallback.
+ * as long as that release is one whose `cl` was captured: version and `cl`
+ * always name a build that exists.
  * Overrides: PI_AI_ANTIGRAVITY_VERSION / _CL / _OS / _ARCH / _AUTH_METHOD / _PURPOSE.
  */
+import { logger } from "@oh-my-pi/pi-utils";
 import { googleFetch } from "./google-http";
 
 export type AntigravitySubclient = "hub" | "cli";
@@ -42,11 +44,6 @@ export interface AntigravityModelWireProfile {
 	/** SKU thinking budget (`-1` is dynamic), sent when no level is advertised. */
 	thinkingBudget?: number;
 }
-
-/** Offline fallback hub (IDE) release: the update manifest's latest on 2026-12-18. */
-export const DEFAULT_ANTIGRAVITY_VERSION = "2.41.3";
-/** Offline fallback agy CLI release: the update manifest's latest on 2026-12-18. */
-export const DEFAULT_ANTIGRAVITY_CLI_VERSION = "1.6.1";
 
 const ANTIGRAVITY_HUB_MANIFEST_URL =
 	"https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml";
@@ -196,20 +193,33 @@ const cliVersionLookup = createVersionLookup(async signal => {
 	return response.ok ? parseAntigravityCliManifestVersion(await response.json()) : null;
 });
 
+/** A release as shipped: its version and the build changelist (`cl`) embedded in the binary. */
+export interface AntigravityBuild {
+	version: string;
+	cl: string;
+}
+
 interface SubclientProfile {
 	token: string;
-	defaultVersion: string;
-	/** Build changelist of the pinned release (its embedded `changelist`); the backend does not validate it. */
-	defaultCl: string;
+	/**
+	 * Releases whose `cl` was read from the shipped binary, newest first; the
+	 * first is the offline fallback. Add a row per agy release with
+	 * `scripts/agy-build-row.sh`.
+	 */
+	builds: readonly AntigravityBuild[];
 	lookup: VersionLookup;
 }
 
 const SUBCLIENTS: Readonly<Record<AntigravitySubclient, SubclientProfile>> = {
-	hub: { token: "antigravity/hub", defaultVersion: DEFAULT_ANTIGRAVITY_VERSION, defaultCl: "1047239238", lookup: hubVersionLookup },
+	// The 2.41.3 language server embeds `changelist 1047239238`.
+	hub: { token: "antigravity/hub", builds: [{ version: "2.41.3", cl: "1047239238" }], lookup: hubVersionLookup },
 	cli: {
 		token: "antigravity/cli",
-		defaultVersion: DEFAULT_ANTIGRAVITY_CLI_VERSION,
-		defaultCl: "1048171266",
+		builds: [
+			{ version: "1.6.1", cl: "1048171266" },
+			{ version: "1.6.0", cl: "1046865824" },
+			{ version: "1.5.26", cl: "1038183979" },
+		],
 		lookup: cliVersionLookup,
 	},
 };
@@ -218,10 +228,32 @@ export function getAntigravitySubclient(): AntigravitySubclient {
 	return process.env.PI_AI_ANTIGRAVITY_SUBCLIENT === "hub" ? "hub" : "cli";
 }
 
-/** Current client version: env override, then manifest-discovered, then the pinned fallback. */
-export function getAntigravityVersion(): string {
-	const profile = SUBCLIENTS[getAntigravitySubclient()];
-	return process.env.PI_AI_ANTIGRAVITY_VERSION || profile.lookup.current() || profile.defaultVersion;
+const unlistedWarned = new Set<string>();
+
+/**
+ * The release requests claim, so that version and `cl` always name a real
+ * build: PI_AI_ANTIGRAVITY_VERSION, else the manifest's latest when it is a
+ * captured build, else the newest captured build (logged once per release).
+ * PI_AI_ANTIGRAVITY_CL replaces the `cl`.
+ */
+export function getAntigravityBuild(): AntigravityBuild {
+	const { token, builds, lookup } = SUBCLIENTS[getAntigravitySubclient()];
+	const pinned = process.env.PI_AI_ANTIGRAVITY_VERSION;
+	const wanted = pinned || lookup.current();
+	let build = builds.find(candidate => candidate.version === wanted);
+	if (!build) {
+		build = pinned ? { version: pinned, cl: builds[0]!.cl } : builds[0]!;
+		if (wanted && !unlistedWarned.has(wanted)) {
+			unlistedWarned.add(wanted);
+			logger.warn(
+				pinned
+					? `omp-antigravity: ${token}/${pinned} is not a captured build; PI_AI_ANTIGRAVITY_VERSION is sent with the cl of ${builds[0]!.version}`
+					: `omp-antigravity: ${token}/${wanted} is not a captured build yet; ${build.version} is sent until an update lists it`,
+			);
+		}
+	}
+	const cl = process.env.PI_AI_ANTIGRAVITY_CL;
+	return cl ? { version: build.version, cl } : build;
 }
 
 /** Resolve the selected subclient's latest release (skipped when PI_AI_ANTIGRAVITY_VERSION pins one). */
@@ -263,8 +295,7 @@ export function getAntigravityPlatform(
 export function getAntigravityUserAgent(): string {
 	const subclient = getAntigravitySubclient();
 	const profile = SUBCLIENTS[subclient];
-	const version = getAntigravityVersion();
-	const cl = process.env.PI_AI_ANTIGRAVITY_CL || profile.defaultCl;
+	const { version, cl } = getAntigravityBuild();
 	const host = getAntigravityPlatform(process.platform, subclient);
 	const os = process.env.PI_AI_ANTIGRAVITY_OS || host.os;
 	const arch = process.env.PI_AI_ANTIGRAVITY_ARCH || host.arch;
