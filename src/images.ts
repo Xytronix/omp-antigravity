@@ -13,13 +13,7 @@ import type { UsageMetadata } from "@oh-my-pi/pi-ai/providers/google-types";
 import type { Api, Model, Usage } from "@oh-my-pi/pi-ai/types";
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import { readSseJson } from "@oh-my-pi/pi-utils";
-import {
-	ensureAntigravityVersion,
-	getAntigravityEnvelopeUserAgent,
-	getAntigravityHeaders,
-	newAntigravityTraceId,
-	sendsCorrelationHeaders,
-} from "./client-identity";
+import { ANTIGRAVITY_ENVELOPE_USER_AGENT, antigravityHeaders, ensureAntigravityVersion } from "./client-identity";
 import { ANTIGRAVITY_DAILY_ENDPOINT, PROVIDER_ID } from "./constants";
 import { providerCooldowns } from "./cooldown";
 import { parseAntigravityCredentials } from "./credentials";
@@ -28,6 +22,7 @@ import { googleFetch } from "./google-http";
 import { hostRoot } from "./host-root";
 import { fetchAntigravityDiscoveryResponse } from "./models/discovery";
 import { routingFor } from "./models/wire-state";
+import { scrubPromptText } from "./prompt-hygiene";
 
 const IMAGE_SYSTEM_INSTRUCTION =
 	"You are an AI image generator. Generate images based on user descriptions. Focus on creating high-quality, visually appealing images that match the user's request.";
@@ -74,7 +69,8 @@ export function buildImageRequest(
 	const parts: Array<{ text?: string; inlineData?: GeneratedImage }> = (request.inputImages ?? []).map(image => ({
 		inlineData: image,
 	}));
-	parts.push({ text: request.prompt });
+	// The prompt is user text and gets chat's fingerprint rewrite.
+	parts.push({ text: scrubPromptText(request.prompt) });
 	const imageConfig =
 		request.aspectRatio || request.imageSize ? { aspectRatio: request.aspectRatio, imageSize: request.imageSize } : undefined;
 	return {
@@ -97,7 +93,7 @@ export function buildImageRequest(
 			],
 		},
 		requestId: `agent-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
-		userAgent: getAntigravityEnvelopeUserAgent(),
+		userAgent: ANTIGRAVITY_ENVELOPE_USER_AGENT,
 	};
 }
 
@@ -158,15 +154,7 @@ export async function generateAntigravityImage(
 				const body = buildImageRequest(request, targetModel, credentials.projectId);
 				return googleFetch(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
 					method: "POST",
-					headers: {
-						Authorization: `Bearer ${credentials.accessToken}`,
-						"Content-Type": "application/json",
-						...getAntigravityHeaders(),
-						// Correlation headers only for the hub; the captured CLI sends none.
-						...(sendsCorrelationHeaders()
-							? { "x-cloudaicompanion-trace-id": newAntigravityTraceId(), "X-Aicode-Request-Id": String(body.requestId) }
-							: {}),
-					},
+					headers: antigravityHeaders(credentials.accessToken),
 					body: JSON.stringify(body),
 					signal: options.signal,
 				});

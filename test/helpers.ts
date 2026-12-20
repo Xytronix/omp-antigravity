@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as net from "node:net";
@@ -5,6 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Api, Context, Model } from "@oh-my-pi/pi-ai/types";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { getAntigravityUserAgent } from "../src/client-identity";
 import { PROVIDER_API, PROVIDER_ID } from "../src/constants";
 import { providerCooldowns } from "../src/cooldown";
 import { setGoogleFetchForTesting } from "../src/google-http";
@@ -102,6 +104,15 @@ export interface Captured {
 	url: string;
 	headers: Headers;
 	body: unknown;
+}
+
+/** A Cloud Code Assist call carries exactly agy's captured header set: token, JSON content type, the CLI User-Agent. */
+export function expectCapturedHeaders(call: Captured, token: string): void {
+	expect([...call.headers]).toEqual([
+		["authorization", `Bearer ${token}`],
+		["content-type", "application/json"],
+		["user-agent", getAntigravityUserAgent()],
+	]);
 }
 
 /** Answers every request to Google from `respond`, in place of the helper, and records it; `fetch` is the recorder. */

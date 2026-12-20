@@ -9,9 +9,9 @@
 # .cache/, or GO_TOOLCHAIN_DIR when set.
 set -euo pipefail
 
-# Go master of 2026-11-02, the snapshot agy 1.5.26 was built with
-# (go1.28-20261102): its TLS ClientHello and HTTP client are agy's.
-GO_COMMIT=44b6bc904602c7ffe674956d59f804a997f9bae3
+# Go master of 2026-12-12, the snapshot agy 1.6.1 was built with
+# (go1.28-20261211): its TLS ClientHello and HTTP client are agy's.
+GO_COMMIT=8b66a5f5102d116d51deb9fcf0619e908ec192ac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "${1:-$root/dist/helper}"

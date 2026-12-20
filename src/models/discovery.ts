@@ -9,7 +9,7 @@ import type { Api, ModelSpec, ThinkingConfig } from "@oh-my-pi/pi-ai/types";
 import { collapseVariants } from "@oh-my-pi/pi-catalog/compat/collapse";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { type } from "@oh-my-pi/omptype";
-import { type AntigravityModelWireProfile, ensureAntigravityVersion, getAntigravityHeaders } from "../client-identity";
+import { type AntigravityModelWireProfile, antigravityHeaders, ensureAntigravityVersion } from "../client-identity";
 import { ANTIGRAVITY_DAILY_ENDPOINT, PROVIDER_API, PROVIDER_ID } from "../constants";
 import { providerCooldowns } from "../cooldown";
 import { googleFetch } from "../google-http";
@@ -125,11 +125,7 @@ export async function fetchAntigravityDiscoveryResponse(options: {
 	try {
 		response = await googleFetch(`${endpoint}${FETCH_AVAILABLE_MODELS_PATH}`, {
 			method: "POST",
-			headers: {
-				Authorization: `Bearer ${options.token}`,
-				"Content-Type": "application/json",
-				...getAntigravityHeaders(),
-			},
+			headers: antigravityHeaders(options.token),
 			body: JSON.stringify(buildAntigravityFetchModelsBody(options.projectId)),
 			signal: options.signal,
 		});

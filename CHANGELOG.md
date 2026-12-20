@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.22
+
+- The helper is built with the Go release agy 1.6.1 is built with, so its TLS handshake matches agy 1.6.1's byte for byte again. agy 1.6.1 changed its handshake from 1.5.26 (an extra encrypted-client-hello extension, a different key share and group order); the previous helper still sent 1.5.26's.
+- Each signed-in account gets its own connections to Google inside the helper: a connection that carried one account's requests is never reused for another's. Requests without a token keep sharing one pool, and an account's idle connections close after 90 seconds as before.
+- Gemini chat requests no longer name a tool mode when the tool choice is left to the model, as agy 1.6.1's requests do not. Claude requests keep theirs.
+- New `OMP_ANTIGRAVITY_TOOL_NAMES=agy`: omp's read, bash, write, edit and web search tools go to Google under the names and parameter names of agy's own tools (`read_file`, `run_command`, `write_file`, `edit_file`, `search_web`) where their parameters match, and calls come back under omp's names. Off by default.
+- Image prompts get the same wording rewrite as chat text.
+- `PI_AI_ANTIGRAVITY_SUBCLIENT=hub` is gone: the Antigravity app identity it sent was never checked against a capture. Requests always identify as the agy CLI.
+
 ## 0.1.21
 
 - Requests claim only agy releases whose build number was read from the released binary, and always with that release's own number. When agy's update feed names a newer release, the newest known one is sent (noted once in the log) until an update of the extension adds it, instead of the new version with the old build number. `PI_AI_ANTIGRAVITY_VERSION` now sends the build number of the pinned release.

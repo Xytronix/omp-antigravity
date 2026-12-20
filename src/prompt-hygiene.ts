@@ -48,11 +48,20 @@ const TOOL_DOCS_CORE = String.raw`xd://\S+\s+for\s+full\s+docs\s*\+\s*JSON\s+sch
 const TOOL_DOCS_SENTENCE = new RegExp(String.raw`Read\s+${TOOL_DOCS_CORE}\.?`, "gi");
 const TOOL_DOCS_LINE = "Consult the tool documentation and JSON schema before first use.";
 
-/** Every pattern the scrubber removes; exported for tests. */
+/** An omp identity sentence: `You are omp's trusted coding assistant.`, `You are omp commit workflow's ... expert.` */
+const IDENTITY_SENTENCE = String.raw`You are omp(?:'s\b|\b)[^.\n]*\.`;
+const OMP_IDENTITY_SENTENCE = new RegExp(IDENTITY_SENTENCE, "g");
+const OPENING_IDENTITY_SENTENCE = new RegExp(String.raw`^\s*${IDENTITY_SENTENCE}`);
+
+/**
+ * Every pattern the scrubber removes; exported for tests. The identity
+ * sentence is removed from system blocks only ({@link scrubSystemBlock}).
+ */
 export const FINGERPRINT_PATTERNS: readonly RegExp[] = [
 	new RegExp(CITATION, "i"),
 	new RegExp(CANONICAL_RUN, "i"),
 	new RegExp(TOOL_DOCS_CORE, "i"),
+	new RegExp(IDENTITY_SENTENCE),
 ];
 
 /** Rewrite the fingerprinted requirement-keyword citation and tool-docs sentence out of one prompt string. */
@@ -66,15 +75,12 @@ export function scrubPromptText(text: string): string {
 		.replace(BARE_RUN, "MUST/REQUIRED, SHOULD/RECOMMENDED, MAY/OPTIONAL");
 }
 
-/** An anchored omp identity sentence: `You are omp's trusted coding assistant.`, `You are omp commit workflow's ... expert.` */
-const OMP_IDENTITY_SENTENCE = /You are omp(?:'s\b|\b)[^.\n]*\./g;
-
 /**
  * One system block as it leaves the machine: no omp identity sentence (a block
  * that opened with it drops the whitespace it leaves) and no fingerprint.
  */
 export function scrubSystemBlock(block: string): string {
-	const opensWithIdentity = /^\s*You are omp(?:'s\b|\b)[^.\n]*\./.test(block);
+	const opensWithIdentity = OPENING_IDENTITY_SENTENCE.test(block);
 	const stripped = block.replaceAll(OMP_IDENTITY_SENTENCE, "");
 	return scrubPromptText(opensWithIdentity ? stripped.replace(/^\s+/, "") : stripped);
 }
@@ -118,11 +124,6 @@ export function scrubMessages(messages: Context["messages"]): Context["messages"
 		return next;
 	});
 	return changed ? out : messages;
-}
-
-/** Whether a prompt string still carries a fingerprint. */
-export function hasPromptFingerprint(text: string): boolean {
-	return FINGERPRINT_PATTERNS.some(pattern => pattern.test(text));
 }
 
 /** Scrub every `description` string in a tool declaration, its parameter schema included. */

@@ -1,0 +1,141 @@
+{
+  "source": "agy 1.6.1 (cl 1048171266, linux_amd64) signed in with a consumer OAuth token against a localhost stub, 2026-12-20: its first two streamGenerateContent requests of one conversation on gemini-3-flash-agent (a greeting, then a second user turn after the reply). Key paths in serialization order, below each functionDeclarations list left out.",
+  "firstTurn": {
+    "headers": [
+      "Host",
+      "User-Agent",
+      "Content-Length",
+      "Authorization",
+      "Content-Type",
+      "Accept-Encoding"
+    ],
+    "keys": [
+      "project",
+      "requestId",
+      "request",
+      "request.contents",
+      "request.contents[].role",
+      "request.contents[].parts",
+      "request.contents[].parts[].text",
+      "request.systemInstruction",
+      "request.systemInstruction.role",
+      "request.systemInstruction.parts",
+      "request.systemInstruction.parts[].text",
+      "request.tools",
+      "request.tools[].functionDeclarations",
+      "request.labels",
+      "request.labels.cascade_id",
+      "request.labels.last_step_index",
+      "request.labels.model_enum",
+      "request.labels.request_id",
+      "request.labels.root_cascade_id",
+      "request.labels.trajectory_id",
+      "request.labels.trajectory_source",
+      "request.labels.used_claude",
+      "request.labels.used_claude_conservative",
+      "request.labels.used_non_gemini_model",
+      "request.generationConfig",
+      "request.generationConfig.maxOutputTokens",
+      "request.generationConfig.thinkingConfig",
+      "request.generationConfig.thinkingConfig.includeThoughts",
+      "request.generationConfig.thinkingConfig.thinkingBudget",
+      "request.sessionId",
+      "model",
+      "userAgent",
+      "requestType"
+    ],
+    "requestId": "agent/<uuid>/<ms>/<uuid>/1",
+    "labels": {
+      "cascade_id": "<uuid>",
+      "last_step_index": "0",
+      "model_enum": "MODEL_PLACEHOLDER_M132",
+      "request_id": "<uuid>-0",
+      "root_cascade_id": "<uuid>",
+      "trajectory_id": "<uuid>",
+      "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+      "used_claude": "false",
+      "used_claude_conservative": "false",
+      "used_non_gemini_model": "false"
+    },
+    "generationConfig": {
+      "maxOutputTokens": 65536,
+      "thinkingConfig": {
+        "includeThoughts": true,
+        "thinkingBudget": -1
+      }
+    },
+    "model": "gemini-3-flash-agent",
+    "userAgent": "antigravity",
+    "requestType": "agent"
+  },
+  "followUp": {
+    "headers": [
+      "Host",
+      "User-Agent",
+      "Content-Length",
+      "Authorization",
+      "Content-Type",
+      "Accept-Encoding"
+    ],
+    "keys": [
+      "project",
+      "requestId",
+      "request",
+      "request.contents",
+      "request.contents[].role",
+      "request.contents[].parts",
+      "request.contents[].parts[].text",
+      "request.systemInstruction",
+      "request.systemInstruction.role",
+      "request.systemInstruction.parts",
+      "request.systemInstruction.parts[].text",
+      "request.tools",
+      "request.tools[].functionDeclarations",
+      "request.labels",
+      "request.labels.cascade_id",
+      "request.labels.last_execution_id",
+      "request.labels.last_step_index",
+      "request.labels.model_enum",
+      "request.labels.request_id",
+      "request.labels.root_cascade_id",
+      "request.labels.trajectory_id",
+      "request.labels.trajectory_source",
+      "request.labels.used_claude",
+      "request.labels.used_claude_conservative",
+      "request.labels.used_non_gemini_model",
+      "request.generationConfig",
+      "request.generationConfig.maxOutputTokens",
+      "request.generationConfig.thinkingConfig",
+      "request.generationConfig.thinkingConfig.includeThoughts",
+      "request.generationConfig.thinkingConfig.thinkingBudget",
+      "request.sessionId",
+      "model",
+      "userAgent",
+      "requestType"
+    ],
+    "requestId": "agent/<uuid>/<ms>/<uuid>/3",
+    "labels": {
+      "cascade_id": "<uuid>",
+      "last_execution_id": "<uuid>",
+      "last_step_index": "2",
+      "model_enum": "MODEL_PLACEHOLDER_M132",
+      "request_id": "<uuid>-1",
+      "root_cascade_id": "<uuid>",
+      "trajectory_id": "<uuid>",
+      "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+      "used_claude": "false",
+      "used_claude_conservative": "false",
+      "used_non_gemini_model": "false"
+    },
+    "generationConfig": {
+      "maxOutputTokens": 65536,
+      "thinkingConfig": {
+        "includeThoughts": true,
+        "thinkingBudget": -1
+      }
+    },
+    "model": "gemini-3-flash-agent",
+    "userAgent": "antigravity",
+    "requestType": "agent"
+  }
+}

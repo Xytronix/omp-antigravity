@@ -57,15 +57,13 @@ import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import { fetchWithRetry, readSseJson, type SseEventObserver } from "@oh-my-pi/pi-utils";
 import forcedToolDirective from "../../prompts/forced-tool.md" with { type: "text" };
 import {
+	ANTIGRAVITY_ENVELOPE_USER_AGENT,
+	ANTIGRAVITY_TRAJECTORY_SOURCE,
 	type AntigravityModelWireProfile,
+	antigravityHeaders,
 	encodeAntigravityServiceTierHeader,
 	ensureAntigravityVersion,
-	getAntigravityHeaders,
-	getAntigravityEnvelopeUserAgent,
 	getAntigravityModelWireProfile,
-	getAntigravityTrajectorySource,
-	newAntigravityTraceId,
-	sendsCorrelationHeaders,
 } from "../client-identity";
 import {
 	ANTIGRAVITY_DAILY_ENDPOINT,
@@ -82,6 +80,7 @@ import { moveSystemContext, reportSystemContextMove } from "../system-context";
 import { extractGoogleValidationUrl, formatGoogleValidationRequiredMessage } from "../validation";
 import { normalizeSchemaForCCA, normalizeSchemaForGoogle } from "./schema/normalize";
 import { GoogleTextBlocks } from "./text-blocks";
+import { type AgyToolNameCodec, agyToolNameCodec, usesAgyToolNames } from "./tool-names";
 
 export type { GoogleThinkingLevel };
 
@@ -186,16 +185,21 @@ function withScrubbedHistory(context: Context): Context {
  * legacy `parameters` field (the API translates it into Anthropic's
  * `input_schema`), sanitized of keywords the bridge rejects.
  */
-function convertTools(tools: Tool[], traits: ModelTraits): { functionDeclarations: Record<string, unknown>[] }[] | undefined {
+function convertTools(
+	tools: Tool[],
+	traits: ModelTraits,
+	toolNames: AgyToolNameCodec | undefined,
+): { functionDeclarations: Record<string, unknown>[] }[] | undefined {
 	if (tools.length === 0) return undefined;
+	const schemaOf = (tool: Tool) => toolNames?.schema(tool.name, toolWireSchema(tool)) ?? toolWireSchema(tool);
 	return [
 		{
 			functionDeclarations: tools.map(tool => ({
-				name: tool.name,
+				name: toolNames?.name(tool.name) ?? tool.name,
 				description: tool.description || "",
 				...(traits.legacyParametersSchema
-					? { parameters: normalizeSchemaForCCA(toolWireSchema(tool)) }
-					: { parametersJsonSchema: normalizeSchemaForGoogle(toolWireSchema(tool)) }),
+					? { parameters: normalizeSchemaForCCA(schemaOf(tool)) }
+					: { parametersJsonSchema: normalizeSchemaForGoogle(schemaOf(tool)) }),
 			})),
 		},
 	];
@@ -530,7 +534,6 @@ interface CloudCodeAssistRequest {
 	requestType?: string;
 	userAgent?: string;
 	requestId?: string;
-	userPromptId?: string;
 	enabledCreditTypes?: string[];
 }
 
@@ -644,6 +647,9 @@ export const streamAntigravity = (
 			// skipped discovery (fresh model cache) must still send the current one.
 			// Resolved before the body is built: its `userAgent` names the version too.
 			await ensureAntigravityVersion(options?.signal);
+			const toolNames = usesAgyToolNames()
+				? agyToolNameCodec(requestContext, tool => Object.keys((toolWireSchema(tool).properties as object | undefined) ?? {}))
+				: undefined;
 			let requestBody = buildRequest(
 				model,
 				requestContext,
@@ -651,16 +657,15 @@ export const streamAntigravity = (
 				options,
 				accountKey,
 				parsedCredentials.userTier,
+				toolNames,
 			);
 			const replacementPayload = await options?.onPayload?.(requestBody, model);
 			if (replacementPayload !== undefined) {
 				requestBody = replacementPayload as typeof requestBody;
 			}
-			// The captured agy 1.5.26 consumer request carries exactly Authorization,
-			// Content-Type and the native User-Agent (see `client-identity.ts`), plus
-			// the Accept-Encoding: gzip Go adds. The hub subclient adds the correlation headers
-			// its 2.34.0 language server names (static analysis): request, prompt
-			// and trajectory ids mirroring the envelope, and a fresh trace id.
+			// The captured agy 1.5.26 and 1.6.1 consumer requests carry exactly Authorization,
+			// Content-Type and the native User-Agent (`antigravityHeaders`), plus
+			// the Accept-Encoding: gzip Go adds; no correlation headers.
 			// The native client also sends `x-goog-user-project` and
 			// `X-Vertex-AI-Labels`, but only on its ADC/quota-project and Vertex
 			// auth routes; with the user OAuth token used here they would be wrong.
@@ -669,21 +674,9 @@ export const streamAntigravity = (
 			// PI_AI_ANTIGRAVITY_SERVICE_TIER names the full path. The Claude 4.x
 			// thinking beta (not in the Gemini capture) gates Claude 4.x thinking on
 			// this route and stays.
-			const antigravityTrajectoryId = requestBody.request?.labels?.trajectory_id;
 			const antigravityServiceTier = process.env.PI_AI_ANTIGRAVITY_SERVICE_TIER;
-			const correlationHeaders: Record<string, string> = sendsCorrelationHeaders()
-				? {
-						"x-cloudaicompanion-trace-id": newAntigravityTraceId(),
-						...(requestBody.requestId ? { "X-Aicode-Request-Id": requestBody.requestId } : {}),
-						...(requestBody.userPromptId ? { "X-Aicode-Prompt-Id": requestBody.userPromptId } : {}),
-						...(antigravityTrajectoryId ? { "X-Aicode-Trajectory-Id": antigravityTrajectoryId } : {}),
-					}
-				: {};
 			const requestHeaders: Record<string, string> = {
-				Authorization: `Bearer ${accessToken}`,
-				"Content-Type": "application/json",
-				...getAntigravityHeaders(),
-				...correlationHeaders,
+				...antigravityHeaders(accessToken),
 				...(antigravityServiceTier
 					? { "X-Goog-Ext-525006001-Bin": encodeAntigravityServiceTierHeader(antigravityServiceTier) }
 					: {}),
@@ -715,7 +708,9 @@ export const streamAntigravity = (
 					traits.streamFirstEventTimeoutMs ?? DEFAULT_FIRST_EVENT_TIMEOUT_MS,
 				);
 			const callerSignal = options?.signal;
-			const toolNames = new Set(context.tools?.map(t => t.name) ?? []);
+			const declaredToolNames = new Set(
+				context.tools?.flatMap(t => (toolNames ? [t.name, toolNames.name(t.name)] : [t.name])) ?? [],
+			);
 			const isFlashLeakModel = traits.flashStreamLeakWorkaround;
 
 			// The stream's `start` event goes out once, before the first content.
@@ -802,7 +797,7 @@ export const streamAntigravity = (
 				const settleVisibleText = (): void => {
 					const signature = bufferedTextSignature;
 					if (isBuffering) {
-						const buffered = consumePlanningBuffer(textBuffer, toolNames, true);
+						const buffered = consumePlanningBuffer(textBuffer, declaredToolNames, true);
 						isBuffering = false;
 						textBuffer = "";
 						bufferedTextSignature = undefined;
@@ -948,7 +943,7 @@ export const streamAntigravity = (
 								}
 
 								if (isBuffering) {
-									const buffered = consumePlanningBuffer(textBuffer, toolNames);
+									const buffered = consumePlanningBuffer(textBuffer, declaredToolNames);
 									if (buffered.kind !== "incomplete") {
 										if (buffered.kind === "leak") strippedPlanningLeak = true;
 										const visibleSignature = bufferedTextSignature;
@@ -977,8 +972,12 @@ export const streamAntigravity = (
 								const toolCall: ToolCall = {
 									type: "toolCall",
 									id: toolCallId,
-									name: part.functionCall.name || "",
-									arguments: (part.functionCall.args ?? {}) as Record<string, unknown>,
+									...(toolNames
+										? toolNames.decode(part.functionCall.name || "", (part.functionCall.args ?? {}) as Record<string, unknown>)
+										: {
+												name: part.functionCall.name || "",
+												arguments: (part.functionCall.args ?? {}) as Record<string, unknown>,
+											}),
 									...(part.thoughtSignature && { thoughtSignature: part.thoughtSignature }),
 								};
 
@@ -1306,14 +1305,12 @@ interface AntigravityRequestEnvelope {
 	sessionId: string;
 	requestId: string;
 	labels: Record<string, string>;
-	/** Top-level `userPromptId`; see {@link buildAntigravityRequestEnvelope}. */
-	userPromptId: string;
 }
 
 /**
  * Build the Antigravity request envelope (sessionId, structured requestId,
- * labels) advancing the per-conversation session state. Mirrors the real
- * `antigravity/hub` client: `requestId` is `agent/<agentId>/<ts>/<trajectoryId>/<step>`
+ * labels) advancing the per-conversation session state. Mirrors the native
+ * client: `requestId` is `agent/<agentId>/<ts>/<trajectoryId>/<step>`
  * where `<step>` counts the trajectory's steps so far (each user turn, model
  * turn and tool result is one step: 1 on the first request, 3 after one tool
  * round trip), `labels.last_step_index` trails it by one, `labels.cascade_id`
@@ -1326,11 +1323,6 @@ interface AntigravityRequestEnvelope {
  * never carries one cascade across accounts; without an account key it is the
  * flat session state, and without session state (direct callers/tests) it
  * falls back to ephemeral ids.
- *
- * `userPromptId` is the top-level `user_prompt_id` the 2.34.0 envelope proto
- * gained. It takes the `labels.request_id` value (`<trajectoryId>-<n>`), which
- * matches the field name and is per request like the native id; the exact
- * value the native client sends is unverified.
  */
 function buildAntigravityRequestEnvelope(
 	model: Model<Api>,
@@ -1372,12 +1364,11 @@ function buildAntigravityRequestEnvelope(
 	labels.request_id = `${trajectoryId}-${requestIndex}`;
 	labels.root_cascade_id = agentId;
 	labels.trajectory_id = trajectoryId;
-	const trajectorySource = getAntigravityTrajectorySource();
-	if (trajectorySource) labels.trajectory_source = trajectorySource;
+	labels.trajectory_source = ANTIGRAVITY_TRAJECTORY_SOURCE;
 	labels.used_claude = usedClaude;
 	labels.used_claude_conservative = usedClaude;
 	labels.used_non_gemini_model = String([...usedClasses].some(modelClass => modelClass !== "gemini"));
-	return { sessionId, requestId, labels, userPromptId: labels.request_id };
+	return { sessionId, requestId, labels };
 }
 
 /** Free tier id `loadCodeAssist` reports (`currentTier.id`). */
@@ -1409,6 +1400,8 @@ export function buildRequest(
 	accountKey?: string,
 	/** Serving credential's reported tier id; gates Antigravity `enabledCreditTypes`. */
 	userTier?: string,
+	/** Opt-in agy tool names for declarations and replayed calls (`tool-names.ts`). */
+	toolNames?: AgyToolNameCodec,
 ): CloudCodeAssistRequest {
 	const traits = modelTraits(model.id);
 	// Prompt hygiene: neither the fingerprinted requirement-keyword citation nor
@@ -1416,9 +1409,10 @@ export function buildRequest(
 	let systemPrompts = normalizeSystemPrompts(context.systemPrompt)
 		.map(scrubSystemBlock)
 		.filter(prompt => prompt.trim().length > 0);
+	const history = withScrubbedHistory(withoutUnsignedThinking(context, model, traits));
 	let contents = convertMessages(
 		googleWireModel(model, traits),
-		withScrubbedHistory(withoutUnsignedThinking(context, model, traits)),
+		toolNames ? { ...history, messages: toolNames.messages(history.messages) } : history,
 	);
 	// Cloud Code Assist matches its refusal fingerprints against the
 	// systemInstruction field alone: the prompt it refuses there passes
@@ -1488,7 +1482,7 @@ export function buildRequest(
 	}
 
 	if (context.tools && context.tools.length > 0) {
-		request.tools = scrubDescriptions(normalizeAntigravityTools(convertTools(context.tools, traits)));
+		request.tools = scrubDescriptions(normalizeAntigravityTools(convertTools(context.tools, traits, toolNames)));
 		if (options.toolChoice) {
 			const choice = options.toolChoice;
 			if (typeof choice === "string") {
@@ -1502,7 +1496,7 @@ export function buildRequest(
 				request.toolConfig = {
 					functionCallingConfig: {
 						mode: "ANY",
-						allowedFunctionNames: [...choice.allowedFunctionNames],
+						allowedFunctionNames: choice.allowedFunctionNames.map(name => toolNames?.name(name) ?? name),
 					},
 				};
 			}
@@ -1517,13 +1511,8 @@ export function buildRequest(
 				contents.push({ role: "user", parts: [{ text: forcedToolDirective }] });
 			}
 		}
-		// Antigravity's default tool mode is VALIDATED (verified for Gemini and
-		// Claude); an explicit non-auto tool choice above wins.
-		if (!request.toolConfig) {
-			request.toolConfig = {
-				functionCallingConfig: { mode: "VALIDATED" as FunctionCallingConfigMode },
-			};
-		}
+		// With the tool choice left to the model agy 1.6.1 sends no toolConfig
+		// on Gemini (captured); Claude's VALIDATED follows.
 	}
 
 	// Claude on Antigravity always forces VALIDATED, even with no tools declared.
@@ -1580,20 +1569,18 @@ export function buildRequest(
 	request.sessionId = envelope.sessionId;
 	if (contextMove) reportSystemContextMove(options.sessionId ?? envelope.sessionId, contextMoveSize);
 	const enabledCreditTypes = getAntigravityEnabledCreditTypes(userTier);
-	// Field by field against the captured agy 1.5.26 envelope: `project`,
-	// `requestId`, `request` (labels incl. `trajectory_source`, sessionId,
-	// generationConfig), `model` and `userAgent: "antigravity"` match. Kept
-	// divergences: the capture also sends top-level `requestType: "agent"`,
-	// which is omitted: sending it drew false 429s; `userPromptId` (2.34.0
-	// envelope proto) goes out only for the hub; `enabledCreditTypes` stays
-	// tier-gated (the capture's account reported no paid tier).
+	// Key by key and in order the captured agy 1.6.1 requests
+	// (test/golden.test.ts). Kept divergences: agy also sends top-level
+	// `requestType: "agent"`, which is omitted (sending it drew false 429s), and
+	// its `systemInstruction`, which travels in the first user turn instead.
+	// `enabledCreditTypes` stays tier-gated: the captures' accounts reported no
+	// paid tier, so whether agy sends it there is unknown.
 	return {
 		project: projectId,
 		requestId: envelope.requestId,
 		request,
 		model: wireModelId,
-		userAgent: getAntigravityEnvelopeUserAgent(),
-		...(sendsCorrelationHeaders() ? { userPromptId: envelope.userPromptId } : {}),
+		userAgent: ANTIGRAVITY_ENVELOPE_USER_AGENT,
 		...(enabledCreditTypes ? { enabledCreditTypes } : {}),
 	};
 }

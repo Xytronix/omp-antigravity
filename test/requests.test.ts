@@ -28,6 +28,7 @@ import {
 	apiKey,
 	BARE_429_BODY,
 	clearCooldown,
+	expectCapturedHeaders,
 	QUOTA_RESET_BODY,
 	recordGoogleRequests,
 	sseResponse,
@@ -94,7 +95,7 @@ describe("platform identity", () => {
 	];
 
 	it.each(TABLE)("%s/%s: the UA, the manifest key and the helper asset name agree", (platform, arch, key) => {
-		const build = getAntigravityPlatform(platform, "cli", arch);
+		const build = getAntigravityPlatform(platform, arch);
 		expect(`${build.os}_${build.arch}`).toBe(key);
 		expect(getAntigravityCliManifestKey(platform, arch, false)).toBe(key);
 		const asset = helperAssetName(platform, arch);
@@ -129,6 +130,7 @@ describe("image requests", () => {
 		expect(result.images).toHaveLength(1);
 		expect(calls.map(call => pathOf(call.url))).toEqual(["/v1internal:streamGenerateContent"]);
 		expect((calls[0]!.body as { model: string }).model).toBe("gemini-3-pro-image");
+		expectCapturedHeaders(calls[0]!, "access-0");
 	});
 
 	it("fetch the roster and retry its image SKU once the stored one 404s", async () => {

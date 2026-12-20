@@ -1,37 +1,27 @@
 /**
  * Antigravity client identity on the Cloud Code Assist wire: User-Agent,
- * client headers, and the client-version lookup.
+ * request headers, and the client-version lookup.
  *
- * Two native subclients share the wire, selected by PI_AI_ANTIGRAVITY_SUBCLIENT:
- * the `agy` CLI (default) and the `antigravity/hub` IDE app (`hub`). Both build
- * `<token>/<version> (aidev_client; os_type=<os>; arch=<arch>; cl=<cl>[; auth_method=<v>][; purpose=<v>])`.
- *
- * CLI (default), from a live capture of agy 1.5.26 signed in with a consumer
- * OAuth token against a localhost stub (2026-12-08). Every Cloud Code Assist
- * call (generate, loadCodeAssist, onboarding, fetchAvailableModels, quota)
- * carries only `Authorization`, `Content-Type: application/json` and
- * `User-Agent: antigravity/cli/1.5.26 (aidev_client; os_type=linux; arch=arm64; cl=1038183979; auth_method=consumer)`,
- * plus the `Accept-Encoding: gzip` Go's client adds (`google-http.ts`):
- * no `X-Aicode-*`, no `x-cloudaicompanion-trace-id`, no `x-goog-api-client`.
- * `auth_method=consumer` is therefore sent by default for the CLI.
- *
- * Hub: the 2.41.3 language server embeds `changelist 1047239238`; its header
- * names (`X-Aicode-Request-Id`, `X-Aicode-Prompt-Id`, `X-Aicode-Trajectory-Id`,
- * `x-cloudaicompanion-trace-id`) come from static analysis and are sent only
- * for the hub subclient, which sends no `auth_method` unless configured.
- * Both builds also carry an `X-Aicode-Account-Track` header (new since agy
- * 1.5.21) that the consumer capture does not send: it is never sent.
+ * The identity is the `agy` CLI's:
+ * `antigravity/cli/<version> (aidev_client; os_type=<os>; arch=<arch>; cl=<cl>; auth_method=consumer[; purpose=<v>])`.
+ * From live captures of agy 1.5.26 (2026-12-08) and 1.6.1 (2026-12-20) signed
+ * in with a consumer OAuth token against a localhost stub: every Cloud Code
+ * Assist call (generate, loadCodeAssist, onboarding, fetchAvailableModels,
+ * quota) carries only `Authorization`, `Content-Type: application/json` and
+ * the User-Agent, plus the `Accept-Encoding: gzip` Go's client adds
+ * (`google-http.ts`): no `X-Aicode-*`, no `x-cloudaicompanion-trace-id`, no
+ * `x-goog-api-client`, no `X-Goog-Ext-*`. {@link antigravityHeaders} builds
+ * exactly that set for every call site. `X-Aicode-Account-Track` is named in
+ * the binary but absent from both consumer captures, so it is never sent.
  *
  * The backend gates newer models on the client version, so the version tracks
- * the selected subclient's latest release through its public update manifest,
- * as long as that release is one whose `cl` was captured: version and `cl`
- * always name a build that exists.
+ * agy's latest release through its public update manifest, as long as that
+ * release is one whose `cl` was captured: version and `cl` always name a
+ * build that exists.
  * Overrides: PI_AI_ANTIGRAVITY_VERSION / _CL / _OS / _ARCH / _AUTH_METHOD / _PURPOSE.
  */
 import { logger } from "@oh-my-pi/pi-utils";
 import { googleFetch } from "./google-http";
-
-export type AntigravitySubclient = "hub" | "cli";
 
 /** Per-SKU request constants the native client sends, from the account's roster. */
 export interface AntigravityModelWireProfile {
@@ -45,8 +35,6 @@ export interface AntigravityModelWireProfile {
 	thinkingBudget?: number;
 }
 
-const ANTIGRAVITY_HUB_MANIFEST_URL =
-	"https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml";
 /** agy's auto-updater: `/<key>.json` answers `{version, url, sha512}`. */
 const ANTIGRAVITY_CLI_MANIFEST_BASE_URL =
 	"https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
@@ -131,17 +119,6 @@ function createVersionLookup(resolve: VersionResolver): VersionLookup {
 	};
 }
 
-/** Client version from an electron-builder update manifest; null without a well-formed `version:` line. */
-export function parseAntigravityManifestVersion(yamlText: string): string | null {
-	for (const line of yamlText.split(/\r?\n/)) {
-		const match = /^\s*version\s*:\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))\s*(?:#.*)?$/.exec(line);
-		if (!match) continue;
-		const version = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-		return RELEASE_VERSION.test(version) ? version : null;
-	}
-	return null;
-}
-
 /** Release from an agy CLI update manifest (`{version, url, sha512}`); null unless plain `MAJOR.MINOR.PATCH`. */
 export function parseAntigravityCliManifestVersion(manifest: unknown): string | null {
 	if (typeof manifest !== "object" || manifest === null || !("version" in manifest)) return null;
@@ -171,21 +148,12 @@ export function getAntigravityCliManifestKey(
 	arch: string = process.arch,
 	musl: boolean = platform === "linux" && isMuslRuntime(),
 ): string {
-	const build = getAntigravityPlatform(platform, "cli", arch);
+	const build = getAntigravityPlatform(platform, arch);
 	return `${build.os}_${build.arch}${build.os === "linux" && musl ? "_musl" : ""}`;
 }
 
-const hubVersionLookup = createVersionLookup(async signal => {
-	const response = await googleFetch(ANTIGRAVITY_HUB_MANIFEST_URL, {
-		headers: { "Cache-Control": "no-cache", "User-Agent": "electron-builder" },
-		signal,
-		client: "updater",
-	});
-	return response.ok ? parseAntigravityManifestVersion(await response.text()) : null;
-});
-
 // agy's updater sends no header of its own.
-const cliVersionLookup = createVersionLookup(async signal => {
+const versionLookup = createVersionLookup(async signal => {
 	const response = await googleFetch(`${ANTIGRAVITY_CLI_MANIFEST_BASE_URL}/${getAntigravityCliManifestKey()}.json`, {
 		signal,
 		client: "updater",
@@ -199,34 +167,16 @@ export interface AntigravityBuild {
 	cl: string;
 }
 
-interface SubclientProfile {
-	token: string;
-	/**
-	 * Releases whose `cl` was read from the shipped binary, newest first; the
-	 * first is the offline fallback. Add a row per agy release with
-	 * `scripts/agy-build-row.sh`.
-	 */
-	builds: readonly AntigravityBuild[];
-	lookup: VersionLookup;
-}
-
-const SUBCLIENTS: Readonly<Record<AntigravitySubclient, SubclientProfile>> = {
-	// The 2.41.3 language server embeds `changelist 1047239238`.
-	hub: { token: "antigravity/hub", builds: [{ version: "2.41.3", cl: "1047239238" }], lookup: hubVersionLookup },
-	cli: {
-		token: "antigravity/cli",
-		builds: [
-			{ version: "1.6.1", cl: "1048171266" },
-			{ version: "1.6.0", cl: "1046865824" },
-			{ version: "1.5.26", cl: "1038183979" },
-		],
-		lookup: cliVersionLookup,
-	},
-};
-
-export function getAntigravitySubclient(): AntigravitySubclient {
-	return process.env.PI_AI_ANTIGRAVITY_SUBCLIENT === "hub" ? "hub" : "cli";
-}
+/**
+ * agy releases whose `cl` was read from the shipped binary, newest first; the
+ * first is the offline fallback. Add a row per release with
+ * `scripts/agy-build-row.sh`.
+ */
+const BUILDS: readonly AntigravityBuild[] = [
+	{ version: "1.6.1", cl: "1048171266" },
+	{ version: "1.6.0", cl: "1046865824" },
+	{ version: "1.5.26", cl: "1038183979" },
+];
 
 const unlistedWarned = new Set<string>();
 
@@ -237,18 +187,17 @@ const unlistedWarned = new Set<string>();
  * PI_AI_ANTIGRAVITY_CL replaces the `cl`.
  */
 export function getAntigravityBuild(): AntigravityBuild {
-	const { token, builds, lookup } = SUBCLIENTS[getAntigravitySubclient()];
 	const pinned = process.env.PI_AI_ANTIGRAVITY_VERSION;
-	const wanted = pinned || lookup.current();
-	let build = builds.find(candidate => candidate.version === wanted);
+	const wanted = pinned || versionLookup.current();
+	let build = BUILDS.find(candidate => candidate.version === wanted);
 	if (!build) {
-		build = pinned ? { version: pinned, cl: builds[0]!.cl } : builds[0]!;
+		build = pinned ? { version: pinned, cl: BUILDS[0]!.cl } : BUILDS[0]!;
 		if (wanted && !unlistedWarned.has(wanted)) {
 			unlistedWarned.add(wanted);
 			logger.warn(
 				pinned
-					? `omp-antigravity: ${token}/${pinned} is not a captured build; PI_AI_ANTIGRAVITY_VERSION is sent with the cl of ${builds[0]!.version}`
-					: `omp-antigravity: ${token}/${wanted} is not a captured build yet; ${build.version} is sent until an update lists it`,
+					? `omp-antigravity: antigravity/cli/${pinned} is not a captured build; PI_AI_ANTIGRAVITY_VERSION is sent with the cl of ${BUILDS[0]!.version}`
+					: `omp-antigravity: antigravity/cli/${wanted} is not a captured build yet; ${build.version} is sent until an update lists it`,
 			);
 		}
 	}
@@ -256,35 +205,26 @@ export function getAntigravityBuild(): AntigravityBuild {
 	return cl ? { version: build.version, cl } : build;
 }
 
-/** Resolve the selected subclient's latest release (skipped when PI_AI_ANTIGRAVITY_VERSION pins one). */
+/** Resolve agy's latest release (skipped when PI_AI_ANTIGRAVITY_VERSION pins one). */
 export function ensureAntigravityVersion(signal?: AbortSignal): Promise<void> {
 	if (process.env.PI_AI_ANTIGRAVITY_VERSION) return Promise.resolve();
-	return SUBCLIENTS[getAntigravitySubclient()].lookup.ensure(signal);
+	return versionLookup.ensure(signal);
 }
 
-/** Drops every subclient's discovered version and back-off; tests only. */
+/** Drops the discovered version and back-off; tests only. */
 export function resetAntigravityVersionForTest(): void {
-	hubVersionLookup.resetForTest();
-	cliVersionLookup.resetForTest();
+	versionLookup.resetForTest();
 }
-
-const HUB_BUILDS: Partial<Record<NodeJS.Platform, { os: string; arch: string }>> = {
-	darwin: { os: "darwin", arch: "arm64" },
-	linux: { os: "linux", arch: "amd64" },
-	win32: { os: "windows", arch: "amd64" },
-};
 
 /**
- * Native build the host would run for `subclient` (the hub ships one build per
- * OS). The CLI follows the running arch (`process.arch`, which under Rosetta is
- * `x64`, like the helper build it starts), in Go's spelling.
+ * The agy build the host would run: it follows the running arch
+ * (`process.arch`, which under Rosetta is `x64`, like the helper build it
+ * starts), in Go's spelling.
  */
 export function getAntigravityPlatform(
 	platform: NodeJS.Platform = process.platform,
-	subclient: AntigravitySubclient = getAntigravitySubclient(),
 	arch: string = process.arch,
 ): { os: string; arch: string } {
-	if (subclient === "hub") return HUB_BUILDS[platform] ?? { os: "linux", arch: "amd64" };
 	const goArch = arch === "arm64" ? "arm64" : "amd64";
 	if (platform === "darwin") return { os: "darwin", arch: goArch };
 	if (platform === "win32") return { os: "windows", arch: goArch };
@@ -293,55 +233,36 @@ export function getAntigravityPlatform(
 
 /** Antigravity `User-Agent` value; rebuilt when the discovered version changes. */
 export function getAntigravityUserAgent(): string {
-	const subclient = getAntigravitySubclient();
-	const profile = SUBCLIENTS[subclient];
 	const { version, cl } = getAntigravityBuild();
-	const host = getAntigravityPlatform(process.platform, subclient);
+	const host = getAntigravityPlatform();
 	const os = process.env.PI_AI_ANTIGRAVITY_OS || host.os;
 	const arch = process.env.PI_AI_ANTIGRAVITY_ARCH || host.arch;
-	// The CLI's consumer sign-in reports `auth_method=consumer` (live capture); the hub's value is unverified.
-	const authMethod = process.env.PI_AI_ANTIGRAVITY_AUTH_METHOD || (subclient === "cli" ? "consumer" : undefined);
+	// A consumer sign-in reports `auth_method=consumer` (live capture).
+	const authMethod = process.env.PI_AI_ANTIGRAVITY_AUTH_METHOD || "consumer";
 	const purpose = process.env.PI_AI_ANTIGRAVITY_PURPOSE;
-	const tail = `${authMethod ? `; auth_method=${authMethod}` : ""}${purpose ? `; purpose=${purpose}` : ""}`;
-	return `${profile.token}/${version} (aidev_client; os_type=${os}; arch=${arch}; cl=${cl}${tail})`;
+	const tail = `; auth_method=${authMethod}${purpose ? `; purpose=${purpose}` : ""}`;
+	return `antigravity/cli/${version} (aidev_client; os_type=${os}; arch=${arch}; cl=${cl}${tail})`;
 }
 
 /**
- * Client headers for every Antigravity Cloud Code Assist request. The native
- * client is Go `net/http`, which adds `Accept-Encoding: gzip` itself (as the
- * helper does) and sends no `Accept`.
+ * The headers of every Cloud Code Assist call (generate, image, loadCodeAssist,
+ * onboarding, fetchAvailableModels, quota), in the captured set. Go's
+ * `net/http` in the helper adds `Accept-Encoding: gzip` and orders them on
+ * the wire; no `Accept` is sent.
  */
-export function getAntigravityHeaders(userAgent: string = getAntigravityUserAgent()): { "User-Agent": string } {
-	return { "User-Agent": userAgent };
+export function antigravityHeaders(accessToken: string): Record<string, string> {
+	return {
+		Authorization: `Bearer ${accessToken}`,
+		"Content-Type": "application/json",
+		"User-Agent": getAntigravityUserAgent(),
+	};
 }
 
-/**
- * Whether generate requests carry the per-request correlation headers
- * (`X-Aicode-Request-Id` / `-Prompt-Id` / `-Trajectory-Id`,
- * `x-cloudaicompanion-trace-id`): only the hub, whose header names come from
- * static analysis; the captured CLI sends none of them.
- */
-export function sendsCorrelationHeaders(): boolean {
-	return getAntigravitySubclient() === "hub";
-}
+/** Envelope `userAgent` field: the captured CLI sends the bare product token. */
+export const ANTIGRAVITY_ENVELOPE_USER_AGENT = "antigravity";
 
-/**
- * Envelope `userAgent` field: the captured CLI sends the bare product token
- * `antigravity`; the hub sends its full User-Agent value.
- */
-export function getAntigravityEnvelopeUserAgent(): string {
-	return getAntigravitySubclient() === "cli" ? "antigravity" : getAntigravityUserAgent();
-}
-
-/** `labels.trajectory_source` the captured CLI sends; the hub sends none (unverified). */
-export function getAntigravityTrajectorySource(): string | undefined {
-	return getAntigravitySubclient() === "cli" ? "CORTEX_TRAJECTORY_SOURCE_CLI" : undefined;
-}
-
-/** Fresh `x-cloudaicompanion-trace-id`: 32 lowercase hex chars, one per request. */
-export function newAntigravityTraceId(): string {
-	return crypto.randomUUID().replaceAll("-", "");
-}
+/** `labels.trajectory_source` the captured CLI sends. */
+export const ANTIGRAVITY_TRAJECTORY_SOURCE = "CORTEX_TRAJECTORY_SOURCE_CLI";
 
 /**
  * `X-Goog-Ext-525006001-Bin` value for a service-tier proto path, sent only

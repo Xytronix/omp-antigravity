@@ -27,6 +27,7 @@ import {
 	useTempStateDir,
 	withEnv,
 } from "./helpers";
+import golden from "./fixtures/agy-1.6.1-generate.json";
 
 const started: HelperProcess[] = [];
 beforeAll(() => {
@@ -140,6 +141,8 @@ describe("requests to Google", () => {
 			].join("\r\n"),
 		);
 		expect(JSON.parse(body).project).toBe("project-0");
+		// The header order agy 1.6.1's own generate request had on the wire.
+		expect(head.split("\r\n").slice(1).map(line => line.slice(0, line.indexOf(":")))).toEqual(golden.firstTurn.headers);
 	});
 
 	it("stops a stream when its request is aborted, closing the connection", async () => {

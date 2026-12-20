@@ -44,6 +44,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 - The model list is fetched the same way, at session start and every 6 minutes while a session uses the provider, and once right after a sign-in. In between, omp keeps the account roster it last fetched (Gemini 4 Neon included) across idle time and restarts. Before any roster was fetched it lists the bundled models, Gemini 4 Neon, Carbon and Hydrogen included; a roster without them removes them.
 - On an omp that lets a login refresh only on use, the auth broker's background refresh, usage probes and credential checks leave idle accounts alone too, and the broker announces no pending refresh for them.
 - `OMP_ANTIGRAVITY_REFRESH=always` instead refreshes every stored account whenever omp asks, as for its other providers; usage and model lists stay current for all of them, but refreshing several accounts from one machine with no request behind them links those accounts and raises the ban risk.
+- Each signed-in account gets its own connections to Google: a connection that carried one account's requests never carries another's, as with `agy`, which runs one process per account.
 
 ## Configuration
 
@@ -53,6 +54,7 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 | `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files and the helper |
 | `OMP_ANTIGRAVITY_HELPER` | Run this helper build instead of the downloaded one |
 | `OMP_ANTIGRAVITY_REFRESH` | When access tokens are refreshed: `session` (default) 5 minutes before they expire, for the account an omp session uses while it uses the provider, with its model list fetched at session start and every 6 minutes; `always` whenever omp asks, for every stored account, in and outside sessions; `off` only when a chat request needs a fresh token |
+| `OMP_ANTIGRAVITY_TOOL_NAMES` | `agy` sends omp's read, bash, write, edit and web search tools under the names and parameter names of `agy`'s own tools where their parameters match (calls come back under omp's names); unset sends omp's names |
 | `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version (sent with that release's build number) |
 | `ANTIGRAVITY_PROJECT_ID` | Use a specific Google Cloud project |
 

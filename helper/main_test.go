@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,7 +47,8 @@ func readClientHello(t *testing.T, r io.Reader) []byte {
 }
 
 // normalizeClientHello zeroes what differs on every connection: the random,
-// the session id and the key share public keys.
+// the session id, the key share public keys and the GREASE ECH config id,
+// encapsulated key and payload.
 func normalizeClientHello(t *testing.T, msg []byte) []byte {
 	t.Helper()
 	out := bytes.Clone(msg)
@@ -67,6 +70,16 @@ func normalizeClientHello(t *testing.T, msg []byte) []byte {
 				q += 4 + n
 			}
 		}
+		if kind == 0xfe0d { // encrypted_client_hello: outer type, cipher suite, then the random parts
+			q := p + 9
+			clear(out[q : q+1])
+			q++
+			for range 2 {
+				n := int(binary.BigEndian.Uint16(out[q:]))
+				clear(out[q+2 : q+2+n])
+				q += 2 + n
+			}
+		}
 		p += 4 + size
 	}
 	return out
@@ -86,14 +99,14 @@ func loadAgyClientHello(t *testing.T, name string) []byte {
 }
 
 // TestClientHelloMatchesAgy compares each client's ClientHello with the one
-// agy 1.5.26 sent to the same host, byte for byte apart from the per-connection
+// agy 1.6.1 sent to the same host, byte for byte apart from the per-connection
 // random values.
 func TestClientHelloMatchesAgy(t *testing.T) {
 	cases := []struct {
 		client, url, testdata string
 	}{
-		{"api", "https://oauth2.googleapis.com/token", "agy-1.5.26-api-clienthello.hex"},
-		{"updater", "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json", "agy-1.5.26-updater-clienthello.hex"},
+		{"api", "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", "agy-1.6.1-api-clienthello.hex"},
+		{"updater", "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json", "agy-1.6.1-updater-clienthello.hex"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.client, func(t *testing.T) {
@@ -111,7 +124,7 @@ func TestClientHelloMatchesAgy(t *testing.T) {
 				defer conn.Close()
 				hello <- readClientHello(t, conn)
 			}()
-			transport := newClients()[tc.client].Transport.(*http.Transport).Clone()
+			transport := newClients()[tc.client].transport.Clone()
 			transport.Proxy = nil
 			transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return new(net.Dialer).DialContext(ctx, network, ln.Addr().String())
@@ -214,9 +227,9 @@ func testClients(server *httptest.Server) clients {
 	cs := newClients()
 	pool := x509.NewCertPool()
 	pool.AddCert(server.Certificate())
-	api := cs["api"].Transport.(*http.Transport).Clone()
+	api := cs["api"].transport.Clone()
 	api.TLSClientConfig.RootCAs = pool
-	cs["api"] = &http.Client{Transport: api}
+	cs["api"] = newClient(api)
 	return cs
 }
 
@@ -299,5 +312,71 @@ func TestTrustsOnlyVerifiedServers(t *testing.T) {
 	s.request(1, requestHead{Method: "GET", URL: server.URL, Client: "api"}, nil)
 	if kind, _, payload := s.read(); kind != frameError || !strings.Contains(string(payload), "certificate") {
 		t.Fatalf("expected a certificate error, got %d %s", kind, payload)
+	}
+}
+
+// TestEachCredentialHasItsOwnConnections sends requests for two accounts and
+// one without a token: no connection ever carries a second credential, and
+// each credential's later request reuses its own connection.
+func TestEachCredentialHasItsOwnConnections(t *testing.T) {
+	var mu sync.Mutex
+	tokensByConn := map[string]map[string]bool{}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if tokensByConn[r.RemoteAddr] == nil {
+			tokensByConn[r.RemoteAddr] = map[string]bool{}
+		}
+		tokensByConn[r.RemoteAddr][r.Header.Get("Authorization")] = true
+		mu.Unlock()
+		w.Write([]byte("ok"))
+	}))
+	server.StartTLS()
+	defer server.Close()
+	s := startHelper(t, testClients(server))
+	for i, authorization := range []string{"Bearer a", "Bearer b", "Bearer a", "", "Bearer b", ""} {
+		head := requestHead{Method: "GET", URL: server.URL, Client: "api"}
+		if authorization != "" {
+			head.Headers = [][2]string{{"Authorization", authorization}}
+		}
+		id := uint32(i + 1)
+		s.request(id, head, nil)
+		if head, body := s.readResponse(id); head.Status != 200 || body != "ok" {
+			t.Fatalf("response %d: %+v %q", id, head, body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(tokensByConn) != 3 {
+		t.Fatalf("%d connections, expected one per credential and one shared: %v", len(tokensByConn), tokensByConn)
+	}
+	for conn, tokens := range tokensByConn {
+		if len(tokens) != 1 {
+			t.Fatalf("connection %s carried %v", conn, tokens)
+		}
+	}
+}
+
+func TestIdleCredentialPoolsAreDropped(t *testing.T) {
+	c := newClients()["api"]
+	now := time.Now()
+	a, done := c.acquire("Bearer a", now)
+	done()
+	if again, done := c.acquire("Bearer a", now); again != a {
+		t.Fatal("a credential's second request got a new pool")
+	} else {
+		done()
+	}
+	_, doneB := c.acquire("Bearer b", now)
+	_, doneC := c.acquire("Bearer c", now.Add(c.transport.IdleConnTimeout+time.Minute))
+	defer doneB()
+	defer doneC()
+	if _, kept := c.pools[sha256.Sum256([]byte("Bearer a"))]; kept {
+		t.Fatal("an idle pool outlived the idle connection timeout")
+	}
+	if _, kept := c.pools[sha256.Sum256([]byte("Bearer b"))]; !kept || len(c.pools) != 2 {
+		t.Fatalf("expected the busy pool and the new one, got %d pools", len(c.pools))
+	}
+	if shared, _ := c.acquire("", now); shared != c.shared {
+		t.Fatal("a request without a token left the shared pool")
 	}
 }

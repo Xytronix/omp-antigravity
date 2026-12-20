@@ -14,7 +14,7 @@ import type {
 	UsageStatus,
 	UsageWindow,
 } from "@oh-my-pi/pi-ai";
-import { ensureAntigravityVersion, getAntigravityHeaders } from "./client-identity";
+import { antigravityHeaders, ensureAntigravityVersion } from "./client-identity";
 import { PROVIDER_ID } from "./constants";
 import { providerCooldowns } from "./cooldown";
 import { isUnattributedAntigravity429 } from "./errors";
@@ -448,11 +448,7 @@ function buildQuotaSummaryReport(
 async function fetchAntigravityEndpoint(request: AntigravityEndpointRequest): Promise<AntigravityEndpointResult> {
 	const response = await googleFetch(`${request.endpoint}${request.path}`, {
 		method: "POST",
-		headers: {
-			Authorization: `Bearer ${request.accessToken}`,
-			"Content-Type": "application/json",
-			...getAntigravityHeaders(),
-		},
+		headers: antigravityHeaders(request.accessToken),
 		body: request.body,
 		signal: request.signal,
 	});

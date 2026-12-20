@@ -1,10 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import { PROVIDER_ID } from "../src/constants";
+import { PROVIDER_API, PROVIDER_ID } from "../src/constants";
 import { ProviderCooldowns } from "../src/cooldown";
 import { parseAntigravityCredentials } from "../src/credentials";
 import { buildDiscoveredRoster, fetchAntigravityModels, parseAntigravityDiscoveryResponse } from "../src/models/discovery";
 import { setGoogleFetchForTesting } from "../src/google-http";
 import { hostBelowFloor, missingHostExports } from "../src/host-compat";
+import { buildImageRequest } from "../src/images";
 import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded, withUserinfoEmail } from "../src/oauth";
 import { FINGERPRINT_PATTERNS, scrubDescriptions, scrubPromptText, scrubSystemBlock } from "../src/prompt-hygiene";
 import { moveSystemContext } from "../src/system-context";
@@ -15,6 +16,7 @@ import {
 	apiKey,
 	clearCooldown,
 	context,
+	expectCapturedHeaders,
 	OK_CHUNK,
 	recordGoogleRequests,
 	sseResponse,
@@ -34,6 +36,15 @@ afterEach(() => {
 });
 
 const hasFingerprint = (text: string) => FINGERPRINT_PATTERNS.some(pattern => pattern.test(text));
+/** Every string in a request body that still carries a fingerprint. */
+const fingerprintedStrings = (value: unknown): string[] =>
+	typeof value === "string"
+		? hasFingerprint(value)
+			? [value]
+			: []
+		: value && typeof value === "object"
+			? Object.values(value).flatMap(fingerprintedStrings)
+			: [];
 /** omp's own fetch, which the host hands every provider; requests to Google must never go through it. */
 const hostFetch = () => Promise.reject(new Error("the host's fetch was used"));
 
@@ -124,18 +135,59 @@ describe("prompt hygiene", () => {
 		expect(hasFingerprint(JSON.stringify(scrubDescriptions(tool)))).toBe(false);
 	});
 
-	it("sends no fingerprint in the system instruction or tool declarations", async () => {
-		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
-		await streamSimpleAntigravity(
-			antigravityModel("claude-sonnet-4-6"),
+	it("sends no fingerprint anywhere but the signed parts and tool-call arguments, which go out as they are", async () => {
+		const cited = "RFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.";
+		const toolDocs = "Read xd://bash for full docs + JSON schema before first use.";
+		const identity = "You are omp's trusted coding assistant.";
+		const signedText = `Signed reply. ${cited}`;
+		const signedThinking = `Signed thought. ${toolDocs}`;
+		const callPath = `spec ${cited}`;
+		const signature = Buffer.from("signature").toString("base64");
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+		const systemPrompt = [`${identity}\n${cited}`, `Project rules. ${toolDocs} You are omp commit workflow's expert.`];
+		const messages = [
+			{ role: "user", content: `First ask. ${cited}`, timestamp: 1 },
 			{
-				systemPrompt: ["You are helpful.\nRFC 2119 keywords: MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL."],
-				messages: context.messages,
-				tools: [{ name: "read", description: "RFC 2119 applies to MUST, REQUIRED, SHOULD, RECOMMENDED, MAY, OPTIONAL.", parameters: { type: "object", properties: {} } as never }],
+				role: "assistant",
+				api: PROVIDER_API,
+				provider: PROVIDER_ID,
+				model: "gemini-3.1-pro",
+				content: [
+					{ type: "thinking", thinking: signedThinking, thinkingSignature: signature },
+					{ type: "text", text: signedText, textSignature: signature },
+					{ type: "text", text: `Unsigned reply. ${toolDocs}` },
+					{ type: "toolCall", id: "call-1", name: "read", arguments: { path: callPath } },
+				],
+				usage,
+				stopReason: "toolUse",
+				timestamp: 2,
 			},
-			{ apiKey: apiKey() },
-		).result();
-		expect(hasFingerprint(JSON.stringify(calls[0]?.body))).toBe(false);
+			{ role: "toolResult", toolCallId: "call-1", toolName: "read", content: [{ type: "text", text: `Tool output. ${cited}` }], isError: false, timestamp: 3 },
+			{ role: "user", content: [{ type: "text", text: `Second ask. ${toolDocs} per RFC-2119` }], timestamp: 4 },
+		] as never;
+		const tools = [
+			{
+				name: "read",
+				description: `Read a file. ${cited}`,
+				parameters: {
+					type: "object",
+					properties: {
+						path: { type: "string", description: toolDocs },
+						options: { type: "object", properties: { mode: { type: "string", description: "Mode, per RFC 2119." } } },
+					},
+				} as never,
+			},
+		];
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
+		const model = antigravityModel("gemini-3.1-pro");
+		await streamSimpleAntigravity(model, { systemPrompt, messages, tools }, { apiKey: apiKey(), reasoning: "low" as never, toolChoice: "required" as never }).result();
+		// Without a user turn the system prompt stays the system instruction, scrubbed the same way.
+		await streamSimpleAntigravity(model, { systemPrompt, messages: [] }, { apiKey: apiKey(), reasoning: "low" as never }).result();
+		const [chat, fallback] = calls.map(call => call.body as Record<string, any>);
+		expect(fingerprintedStrings(chat).sort()).toEqual([callPath, signedText, signedThinking].sort());
+		expect(fallback!.request.systemInstruction.parts.length).toBe(2);
+		expect(fingerprintedStrings(fallback)).toEqual([]);
+		expect(fingerprintedStrings(buildImageRequest({ prompt: `A cat. ${cited} ${toolDocs}` }, "gemini-3.1-flash-image", "p"))).toEqual([]);
 	});
 });
 
@@ -151,7 +203,7 @@ describe("request shape", () => {
 		const call = calls[0]!;
 		const body = call.body as Record<string, any>;
 		expect(call.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse");
-		// The captured agy 1.5.26 header set, plus the Claude 4.x thinking beta; Go adds Accept-Encoding.
+		// The captured agy header set, plus the Claude 4.x thinking beta; Go adds Accept-Encoding.
 		expect([...call.headers.keys()].sort()).toEqual(["anthropic-beta", "authorization", "content-type", "user-agent"]);
 		expect(call.headers.get("user-agent")).toMatch(
 			/^antigravity\/cli\/1\.6\.1 \(aidev_client; os_type=\w+; arch=\w+; cl=1048171266; auth_method=consumer\)$/,
@@ -178,24 +230,6 @@ describe("request shape", () => {
 		expect(body.request.toolConfig).toEqual({ functionCallingConfig: { mode: "VALIDATED" } });
 		expect(body.request.tools[0].functionDeclarations[0].parameters).toBeDefined();
 		expect(body.request.systemInstruction).toBeUndefined();
-	});
-
-	it("keeps the hub identity behind PI_AI_ANTIGRAVITY_SUBCLIENT=hub", async () => {
-		process.env.PI_AI_ANTIGRAVITY_SUBCLIENT = "hub";
-		try {
-			const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
-			await streamSimpleAntigravity(antigravityModel("gemini-3.1-pro"), context, { apiKey: apiKey(), reasoning: "low" as never }).result();
-			const call = calls[0]!;
-			const body = call.body as Record<string, any>;
-			expect(call.headers.get("user-agent")).toMatch(/^antigravity\/hub\/1\.6\.1 \(aidev_client; os_type=\w+; arch=\w+; cl=1047239238\)$/);
-			expect(call.headers.get("x-cloudaicompanion-trace-id")).toMatch(/^[0-9a-f]{32}$/);
-			expect(call.headers.get("x-aicode-request-id")).toBe(body.requestId);
-			expect(body.userAgent).toBe(call.headers.get("user-agent"));
-			expect(body.userPromptId).toBe(body.request.labels.request_id);
-			expect(body.request.labels.trajectory_source).toBeUndefined();
-		} finally {
-			delete process.env.PI_AI_ANTIGRAVITY_SUBCLIENT;
-		}
 	});
 
 	it("labels the conversation with every model it used, not only the serving one", async () => {
@@ -238,7 +272,7 @@ describe("request shape", () => {
 			{ apiKey: apiKey(), toolChoice: { type: "tool", name: "read" }, reasoning: "low" as never },
 		).result();
 		const body = calls[0]!.body as Record<string, any>;
-		// Exactly the header set of the captured agy 1.5.26 consumer request, less the Accept-Encoding Go adds.
+		// Exactly the header set of the captured agy consumer requests, less the Accept-Encoding Go adds.
 		expect([...calls[0]!.headers.keys()].sort()).toEqual(["authorization", "content-type", "user-agent"]);
 		expect(body.request.toolConfig.functionCallingConfig).toEqual({ mode: "ANY", allowedFunctionNames: ["read"] });
 		expect(body.request.contents.at(-1).parts[0].text).toContain("TOOL-ONLY TURN");
@@ -406,8 +440,7 @@ describe("oauth", () => {
 		]);
 		expect(calls[0]?.body).toEqual({ metadata: { ideType: "ANTIGRAVITY" } });
 		// Control-plane calls carry the same CLI header set as generate requests.
-		expect([...calls[0]!.headers.keys()].sort()).toEqual(["authorization", "content-type", "user-agent"]);
-		expect(calls[0]!.headers.get("user-agent")).toContain("auth_method=consumer");
+		expectCapturedHeaders(calls[0]!, "token");
 	});
 
 	it("encodes the structured API key, which the transport parses back", () => {
@@ -448,6 +481,7 @@ describe("discovery", () => {
 		const { calls } = recordGoogleRequests(() => Response.json({ models: {} }));
 		await fetchAntigravityModels(apiKey(0, { userTier: "standard-tier" }));
 		expect(calls.map(call => call.body)).toEqual([{ project: "project-0" }]);
+		expectCapturedHeaders(calls[0]!, "access-0");
 	});
 
 	it("refreshes nothing: an expired token or a cooling provider sends no request", async () => {
@@ -475,6 +509,7 @@ describe("usage", () => {
 		);
 		expect(calls[0]?.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary");
 		expect(calls[0]?.body).toEqual({ project: "proj" });
+		expectCapturedHeaders(calls[0]!, "tok");
 		expect(report?.limits.map(limit => [limit.id, limit.status])).toEqual([
 			["google-antigravity:anthropic:default:3p-5h", "warning"],
 			["google-antigravity:openai:default:3p-5h", "warning"],
