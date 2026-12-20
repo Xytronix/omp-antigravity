@@ -15,7 +15,7 @@ import { generatePKCE } from "@oh-my-pi/pi-ai/oauth/pkce";
 import type { OAuthController, OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
 import { raceWithSignal } from "@oh-my-pi/pi-ai/utils/abort";
 import { type } from "@oh-my-pi/omptype";
-import { getAntigravityHeaders } from "./client-identity";
+import { ensureAntigravityVersion, getAntigravityHeaders } from "./client-identity";
 import { googleFetch } from "./google-http";
 import { PROVIDER_ID, PROVIDER_NAME, SUPPORTED_ROUTES } from "./constants";
 import { providerCooldowns } from "./cooldown";
@@ -383,6 +383,8 @@ export async function discoverProject(
 	options: { onProgress?: (message: string) => void; signal?: AbortSignal } = {},
 ): Promise<DiscoveredProject> {
 	const { onProgress, signal } = options;
+	// Resolve the client version first, so every control-plane call sends the same one.
+	await ensureAntigravityVersion(signal);
 	const context: CloudCodeContext = {
 		headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", ...getAntigravityHeaders() },
 		signal,

@@ -14,7 +14,7 @@
  * rotated.
  */
 import { terminalRefusalError } from "./errors";
-import { readStateFile, writeStateFile } from "./state";
+import { readStateFile, updateStateFile } from "./state";
 
 /** Default provider-wide pause after an unattributed refusal (30 min). */
 export const DEFAULT_COOLDOWN_MS = 30 * 60 * 1000;
@@ -43,9 +43,9 @@ function parseEntry(raw: unknown): CooldownEntry | undefined {
 		: undefined;
 }
 
-function readEntries(file: string): Record<string, unknown> {
-	const raw = readStateFile(file);
-	return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+/** Copy of the cooldown file's entries; anything but a JSON object reads as none. */
+function entriesOf(raw: unknown): Record<string, unknown> {
+	return raw && typeof raw === "object" && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
 }
 
 export class ProviderCooldowns {
@@ -66,10 +66,8 @@ export class ProviderCooldowns {
 		const untilMs = Math.max(Date.now() + cooldownMs, this.#active(provider)?.untilMs ?? 0);
 		const entry = { untilMs, reason };
 		this.#entries.set(provider, entry);
-		const entries = readEntries(this.#file);
-		entries[provider] = entry;
 		try {
-			writeStateFile(this.#file, entries);
+			updateStateFile(this.#file, raw => ({ ...entriesOf(raw), [provider]: entry }));
 		} catch {
 			// The in-memory latch still holds this process back.
 		}
@@ -94,10 +92,12 @@ export class ProviderCooldowns {
 	/** End the provider's cooldown now, in memory and in the shared file. */
 	clear(provider: string): void {
 		this.#entries.delete(provider);
-		const entries = readEntries(this.#file);
-		if (!(provider in entries)) return;
-		delete entries[provider];
-		writeStateFile(this.#file, entries);
+		if (!(provider in entriesOf(readStateFile(this.#file)))) return;
+		updateStateFile(this.#file, raw => {
+			const entries = entriesOf(raw);
+			delete entries[provider];
+			return entries;
+		});
 	}
 
 	/** The active deadline, if any. */
@@ -108,7 +108,7 @@ export class ProviderCooldowns {
 	#active(provider: string): CooldownEntry | undefined {
 		const now = Date.now();
 		const memory = this.#entries.get(provider);
-		const persisted = parseEntry(readEntries(this.#file)[provider]);
+		const persisted = parseEntry(entriesOf(readStateFile(this.#file))[provider]);
 		// The later deadline wins: another process may have extended the shared latch.
 		const latest = persisted && (!memory || persisted.untilMs > memory.untilMs) ? persisted : memory;
 		if (!latest || latest.untilMs <= now) {

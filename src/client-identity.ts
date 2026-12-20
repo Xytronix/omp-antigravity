@@ -242,7 +242,11 @@ const HUB_BUILDS: Partial<Record<NodeJS.Platform, { os: string; arch: string }>>
 	win32: { os: "windows", arch: "amd64" },
 };
 
-/** Native build the host would run for `subclient` (the hub ships one build per OS). */
+/**
+ * Native build the host would run for `subclient` (the hub ships one build per
+ * OS). The CLI follows the running arch (`process.arch`, which under Rosetta is
+ * `x64`, like the helper build it starts), in Go's spelling.
+ */
 export function getAntigravityPlatform(
 	platform: NodeJS.Platform = process.platform,
 	subclient: AntigravitySubclient = getAntigravitySubclient(),
@@ -250,7 +254,7 @@ export function getAntigravityPlatform(
 ): { os: string; arch: string } {
 	if (subclient === "hub") return HUB_BUILDS[platform] ?? { os: "linux", arch: "amd64" };
 	const goArch = arch === "arm64" ? "arm64" : "amd64";
-	if (platform === "darwin") return { os: "darwin", arch: "arm64" };
+	if (platform === "darwin") return { os: "darwin", arch: goArch };
 	if (platform === "win32") return { os: "windows", arch: goArch };
 	return { os: "linux", arch: goArch };
 }

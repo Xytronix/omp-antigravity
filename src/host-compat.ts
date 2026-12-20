@@ -85,7 +85,6 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 			"isThinkingPart",
 			"isValidThoughtSignature",
 			"mapGoogleUsage",
-			"mapStopReasonString",
 			"mapToolChoice",
 			"nextToolCallId",
 			"pushBlockEndEvent",

@@ -1,5 +1,5 @@
 /** The omp release this extension was built and tested against. */
-export const TESTED_OMP_VERSION = "19.8.2";
+export const TESTED_OMP_VERSION = "19.8.4";
 
 /** The oldest omp release the extension registers on: older ones still export some internals with another contract. */
 export const MIN_OMP_VERSION = "19.8.2";

@@ -8,7 +8,7 @@
  * sends each SKU's constants.
  */
 import type { AntigravityModelWireProfile } from "../client-identity";
-import { readStateFile, writeStateFile } from "../state";
+import { readStateFile, updateStateFile } from "../state";
 import { type EffortKey, STATIC_ROWS } from "./catalog";
 
 export interface ModelRouting {
@@ -40,17 +40,20 @@ function seedState(): WireState {
 
 let state: WireState | undefined;
 
-function loadState(): WireState {
-	if (state) return state;
+/** The bundled seed with a persisted `models.json` merged over it. */
+function stateFrom(persisted: unknown): WireState {
 	const seeded = seedState();
-	const persisted = readStateFile(STATE_FILE);
 	if (persisted && typeof persisted === "object") {
 		const value = persisted as Partial<WireState>;
 		Object.assign(seeded.routing, value.routing);
 		Object.assign(seeded.profiles, value.profiles);
 		Object.assign(seeded.accounts, value.accounts);
 	}
-	state = seeded;
+	return seeded;
+}
+
+function loadState(): WireState {
+	state ??= stateFrom(readStateFile(STATE_FILE));
 	return state;
 }
 
@@ -73,20 +76,26 @@ export function rosterEverFetched(): boolean {
 	return Object.keys(persisted?.accounts ?? {}).length > 0;
 }
 
-/** Merge one discovery's routing and the serving account's profiles, then persist. */
+/**
+ * Merge one discovery's routing and the serving account's profiles into the
+ * file as it is now (other omp processes write it too), then serve that.
+ */
 export function recordDiscovery(
 	accountKey: string,
 	routing: Record<string, ModelRouting>,
 	profiles: Record<string, AntigravityModelWireProfile>,
 ): void {
-	const current = loadState();
-	Object.assign(current.routing, routing);
-	Object.assign(current.profiles, profiles);
-	current.accounts[accountKey] = { ...current.accounts[accountKey], ...profiles };
+	const apply = (current: WireState): WireState => {
+		Object.assign(current.routing, routing);
+		Object.assign(current.profiles, profiles);
+		current.accounts[accountKey] = { ...current.accounts[accountKey], ...profiles };
+		return current;
+	};
 	try {
-		writeStateFile(STATE_FILE, current);
+		state = updateStateFile(STATE_FILE, persisted => apply(stateFrom(persisted)));
 	} catch {
 		// Memory still serves this process.
+		state = apply(loadState());
 	}
 }
 

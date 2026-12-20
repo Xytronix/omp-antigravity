@@ -82,7 +82,6 @@
 @oh-my-pi/pi-ai/oauth/devin-cli
 @oh-my-pi/pi-ai/oauth/devin-windsurf
 @oh-my-pi/pi-ai/oauth/dpop
-@oh-my-pi/pi-ai/oauth/factory-droid
 @oh-my-pi/pi-ai/oauth/github-copilot
 @oh-my-pi/pi-ai/oauth/gitlab-duo
 @oh-my-pi/pi-ai/oauth/google-ai-ultra
@@ -209,12 +208,6 @@
 @oh-my-pi/pi-ai/providers/embeddings-server.js
 @oh-my-pi/pi-ai/providers/error-message
 @oh-my-pi/pi-ai/providers/error-message.js
-@oh-my-pi/pi-ai/providers/factory-droid
-@oh-my-pi/pi-ai/providers/factory-droid.js
-@oh-my-pi/pi-ai/providers/factory-droid/gemini
-@oh-my-pi/pi-ai/providers/factory-droid/gemini.js
-@oh-my-pi/pi-ai/providers/factory-droid/tool-names
-@oh-my-pi/pi-ai/providers/factory-droid/tool-names.js
 @oh-my-pi/pi-ai/providers/github-copilot-billing
 @oh-my-pi/pi-ai/providers/github-copilot-billing.js
 @oh-my-pi/pi-ai/providers/github-copilot-headers
@@ -351,7 +344,6 @@
 @oh-my-pi/pi-ai/usage/commandcode
 @oh-my-pi/pi-ai/usage/cursor
 @oh-my-pi/pi-ai/usage/devin
-@oh-my-pi/pi-ai/usage/factory-droid
 @oh-my-pi/pi-ai/usage/github-copilot
 @oh-my-pi/pi-ai/usage/google-ai-ultra
 @oh-my-pi/pi-ai/usage/kimi
@@ -405,7 +397,6 @@
 @oh-my-pi/pi-ai/utils/retry-wait
 @oh-my-pi/pi-ai/utils/schema
 @oh-my-pi/pi-ai/utils/schema/adapt
-@oh-my-pi/pi-ai/utils/schema/allowlist
 @oh-my-pi/pi-ai/utils/schema/compatibility
 @oh-my-pi/pi-ai/utils/schema/dereference
 @oh-my-pi/pi-ai/utils/schema/draft
@@ -457,7 +448,6 @@
 @oh-my-pi/pi-catalog/compat/context-window
 @oh-my-pi/pi-catalog/compat/delegation
 @oh-my-pi/pi-catalog/compat/endpoint-detection
-@oh-my-pi/pi-catalog/compat/factory-droid
 @oh-my-pi/pi-catalog/compat/fallback-credit
 @oh-my-pi/pi-catalog/compat/image-tokenization
 @oh-my-pi/pi-catalog/compat/judgment-images
@@ -487,7 +477,6 @@
 @oh-my-pi/pi-catalog/discovery/cursor-proto
 @oh-my-pi/pi-catalog/discovery/devin
 @oh-my-pi/pi-catalog/discovery/devin-proto
-@oh-my-pi/pi-catalog/discovery/factory-droid
 @oh-my-pi/pi-catalog/discovery/gemini
 @oh-my-pi/pi-catalog/discovery/gitlab-duo-workflow
 @oh-my-pi/pi-catalog/discovery/index
@@ -495,6 +484,7 @@
 @oh-my-pi/pi-catalog/discovery/openai-compatible
 @oh-my-pi/pi-catalog/discovery/pi-native
 @oh-my-pi/pi-catalog/discovery/protobuf
+@oh-my-pi/pi-catalog/discovery/subq
 @oh-my-pi/pi-catalog/discovery/typesafe
 @oh-my-pi/pi-catalog/effort
 @oh-my-pi/pi-catalog/effort.js
@@ -561,7 +551,6 @@
 @oh-my-pi/pi-catalog/wire/cursor
 @oh-my-pi/pi-catalog/wire/devin
 @oh-my-pi/pi-catalog/wire/devin-proto
-@oh-my-pi/pi-catalog/wire/factory-droid
 @oh-my-pi/pi-catalog/wire/github-copilot
 @oh-my-pi/pi-catalog/wire/image-fetchers
 @oh-my-pi/pi-catalog/wire/kiro
@@ -570,6 +559,7 @@
 @oh-my-pi/pi-catalog/wire/otari
 @oh-my-pi/pi-catalog/wire/singularityapi
 @oh-my-pi/pi-catalog/wire/stencil-cloud
+@oh-my-pi/pi-catalog/wire/subq
 @oh-my-pi/pi-catalog/wire/xiaomi-token-plan
 @oh-my-pi/pi-coding-agent
 @oh-my-pi/pi-coding-agent/async
@@ -723,7 +713,6 @@
 @oh-my-pi/pi-coding-agent/cli/web-search-cli
 @oh-my-pi/pi-coding-agent/cli/worker-selectors
 @oh-my-pi/pi-coding-agent/cli/worktree-cli
-@oh-my-pi/pi-coding-agent/cli/wrapped-cli
 @oh-my-pi/pi-coding-agent/commands/acp
 @oh-my-pi/pi-coding-agent/commands/agents
 @oh-my-pi/pi-coding-agent/commands/anonymize
@@ -787,7 +776,6 @@
 @oh-my-pi/pi-coding-agent/commands/web-search
 @oh-my-pi/pi-coding-agent/commands/wm-bench
 @oh-my-pi/pi-coding-agent/commands/worktree
-@oh-my-pi/pi-coding-agent/commands/wrapped
 @oh-my-pi/pi-coding-agent/commit
 @oh-my-pi/pi-coding-agent/commit/agentic
 @oh-my-pi/pi-coding-agent/commit/agentic/agent
@@ -1360,6 +1348,7 @@
 @oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode
 @oh-my-pi/pi-coding-agent/modes/rpc/rpc-model-picker
 @oh-my-pi/pi-coding-agent/modes/rpc/rpc-output
+@oh-my-pi/pi-coding-agent/modes/rpc/rpc-plan
 @oh-my-pi/pi-coding-agent/modes/rpc/rpc-prompt-results
 @oh-my-pi/pi-coding-agent/modes/rpc/rpc-session-events
 @oh-my-pi/pi-coding-agent/modes/rpc/rpc-session-settle
@@ -1439,7 +1428,6 @@
 @oh-my-pi/pi-coding-agent/modes/view-model/overlays/tree-selector
 @oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-dashboard
 @oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row
-@oh-my-pi/pi-coding-agent/modes/view-model/overlays/wrapped
 @oh-my-pi/pi-coding-agent/modes/view-model/prompt/composer-attachments
 @oh-my-pi/pi-coding-agent/modes/view-model/prompt/composer-cache
 @oh-my-pi/pi-coding-agent/modes/view-model/prompt/composer-hints
@@ -1468,6 +1456,7 @@
 @oh-my-pi/pi-coding-agent/plan-mode/plan-handoff
 @oh-my-pi/pi-coding-agent/plan-mode/plan-protection
 @oh-my-pi/pi-coding-agent/plan-mode/plan-toc
+@oh-my-pi/pi-coding-agent/plan-mode/plan-tools
 @oh-my-pi/pi-coding-agent/plan-mode/settings
 @oh-my-pi/pi-coding-agent/plan-mode/state
 @oh-my-pi/pi-coding-agent/registry/agent-awaits

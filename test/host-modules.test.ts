@@ -44,4 +44,21 @@ describe("host modules", () => {
 	it("guards only modules the compiled binary serves", () => {
 		expect(HOST_REQUIREMENTS.map(([specifier]) => specifier).filter(specifier => !bundled.has(specifier))).toEqual([]);
 	});
+
+	it("requires no internal omp 19.8.4 stopped exporting", () => {
+		// Made module-private in omp 19.8.4; a host guard naming one refuses the provider there.
+		const dropped: Record<string, string[]> = {
+			"@oh-my-pi/pi-ai/providers/google-shared": [
+				"FunctionCallOrder",
+				"GoogleTextBlocks",
+				"extractGoogleErrorMessage",
+				"googleStreamChunkError",
+				"mapStopReasonString",
+			],
+			"@oh-my-pi/pi-ai/providers/anthropic": ["shouldStripThinkingHistory"],
+		};
+		const required = HOST_REQUIREMENTS.flatMap(([specifier, , names]) => names.map(name => `${specifier}#${name}`));
+		const gone = Object.entries(dropped).flatMap(([specifier, names]) => names.map(name => `${specifier}#${name}`));
+		expect(required.filter(name => gone.includes(name))).toEqual([]);
+	});
 });

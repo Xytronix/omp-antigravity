@@ -14,9 +14,10 @@ import type {
 	UsageStatus,
 	UsageWindow,
 } from "@oh-my-pi/pi-ai";
-import { getAntigravityHeaders } from "./client-identity";
+import { ensureAntigravityVersion, getAntigravityHeaders } from "./client-identity";
 import { PROVIDER_ID } from "./constants";
 import { providerCooldowns } from "./cooldown";
+import { isUnattributedAntigravity429 } from "./errors";
 import { googleFetch } from "./google-http";
 import { buildAntigravityFetchModelsBody } from "./models/discovery";
 
@@ -473,6 +474,19 @@ function resolveAccessToken(params: UsageFetchParams): string | undefined {
 	return credential.accessToken;
 }
 
+/**
+ * Logs a refused usage request. An unattributed 429 implicates the client, as
+ * on chat, and trips the provider cooldown; anything else (401, 403, a quota
+ * 429) concerns this account alone and only ends its probe.
+ */
+async function reportRefusal(response: Response, ctx: UsageFetchContext): Promise<void> {
+	const body = await response.text().catch(() => "");
+	if (isUnattributedAntigravity429(PROVIDER_ID, response.status, response.headers, body)) {
+		providerCooldowns.trip(PROVIDER_ID, "Cloud Code Assist refused a usage request without naming a quota");
+	}
+	ctx.logger?.warn("Antigravity usage fetch failed", { status: response.status, statusText: response.statusText });
+}
+
 export async function fetchAntigravityUsage(
 	params: UsageFetchParams,
 	ctx: UsageFetchContext,
@@ -494,6 +508,7 @@ export async function fetchAntigravityUsage(
 		accessToken,
 		signal: params.signal,
 	};
+	await ensureAntigravityVersion(params.signal);
 
 	// This is the endpoint Antigravity's own quota UI uses. Unlike the legacy
 	// model catalog response, it reports both the rolling five-hour and weekly
@@ -508,21 +523,22 @@ export async function fetchAntigravityUsage(
 		const summaryData = (await summaryResult.response.json()) as AntigravityQuotaSummaryResponse;
 		const summaryReport = buildQuotaSummaryReport(summaryData, params, summaryResult.endpoint, nowMs);
 		if (summaryReport) return summaryReport;
+	} else if (summaryResult.response.status !== 404) {
+		// A refusal (401, 403, 429) or an outage: this account's probe stops here.
+		await reportRefusal(summaryResult.response, ctx);
+		return null;
 	}
 
 	// Older Cloud Code Assist deployments and compatible proxies may not expose
-	// retrieveUserQuotaSummary. Preserve the model-level quota parser as a
-	// fallback rather than dropping usage reporting for those endpoints.
+	// retrieveUserQuotaSummary (a 404). Preserve the model-level quota parser as
+	// a fallback rather than dropping usage reporting for those endpoints.
 	const legacyResult = await fetchAntigravityEndpoint({
 		...endpointRequest,
 		path: FETCH_AVAILABLE_MODELS_PATH,
 		body: JSON.stringify(buildAntigravityFetchModelsBody(credential.projectId)),
 	});
 	if (!legacyResult.response.ok) {
-		ctx.logger?.warn("Antigravity usage fetch failed", {
-			status: legacyResult.response.status ?? summaryResult.response.status ?? 0,
-			statusText: legacyResult.response.statusText ?? summaryResult.response.statusText ?? "unknown",
-		});
+		await reportRefusal(legacyResult.response, ctx);
 		return null;
 	}
 	const data = (await legacyResult.response.json()) as AntigravityUsageResponse;

@@ -14,6 +14,7 @@ import type { Api, Model, Usage } from "@oh-my-pi/pi-ai/types";
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import { readSseJson } from "@oh-my-pi/pi-utils";
 import {
+	ensureAntigravityVersion,
 	getAntigravityEnvelopeUserAgent,
 	getAntigravityHeaders,
 	newAntigravityTraceId,
@@ -139,34 +140,50 @@ export async function generateAntigravityImage(
 		async rawKey => {
 			providerCooldowns.assertReady(PROVIDER_ID);
 			const credentials = parseAntigravityCredentials(rawKey);
+			await ensureAntigravityVersion(options.signal);
 			// The daily host, as agy uses; an explicitly configured base URL replaces it.
 			const endpoint = model.baseUrl.replace(/\/+$/, "") || ANTIGRAVITY_DAILY_ENDPOINT;
-			const advertised = await fetchAntigravityDiscoveryResponse({
-				token: credentials.accessToken,
-				projectId: credentials.projectId,
-				endpoint,
-				signal: options.signal,
-			});
-			const advertisedId =
-				advertised && "payload" in advertised
+			const advertisedImageModel = async (): Promise<string | undefined> => {
+				const advertised = await fetchAntigravityDiscoveryResponse({
+					token: credentials.accessToken,
+					projectId: credentials.projectId,
+					endpoint,
+					signal: options.signal,
+				});
+				return advertised && "payload" in advertised
 					? advertised.payload.imageGenerationModelIds?.find(id => id.length > 0)
 					: undefined;
-			const targetModel = advertisedId ?? routingFor(model.id)?.requestModelId ?? model.id;
-			const body = buildImageRequest(request, targetModel, credentials.projectId);
-			const result = await googleFetch(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${credentials.accessToken}`,
-					"Content-Type": "application/json",
-					...getAntigravityHeaders(),
-					// Correlation headers only for the hub; the captured CLI sends none.
-					...(sendsCorrelationHeaders()
-						? { "x-cloudaicompanion-trace-id": newAntigravityTraceId(), "X-Aicode-Request-Id": String(body.requestId) }
-						: {}),
-				},
-				body: JSON.stringify(body),
-				signal: options.signal,
-			});
+			};
+			const send = (targetModel: string): Promise<Response> => {
+				const body = buildImageRequest(request, targetModel, credentials.projectId);
+				return googleFetch(`${endpoint}/v1internal:streamGenerateContent?alt=sse`, {
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credentials.accessToken}`,
+						"Content-Type": "application/json",
+						...getAntigravityHeaders(),
+						// Correlation headers only for the hub; the captured CLI sends none.
+						...(sendsCorrelationHeaders()
+							? { "x-cloudaicompanion-trace-id": newAntigravityTraceId(), "X-Aicode-Request-Id": String(body.requestId) }
+							: {}),
+					},
+					body: JSON.stringify(body),
+					signal: options.signal,
+				});
+			};
+			// The stored roster names the SKU. The account's roster is fetched only for a
+			// configured host, which the stored one may not describe, or once the SKU 404s.
+			const stored = routingFor(model.id)?.requestModelId ?? model.id;
+			const custom = endpoint !== ANTIGRAVITY_DAILY_ENDPOINT;
+			const targetModel = custom ? ((await advertisedImageModel()) ?? stored) : stored;
+			let result = await send(targetModel);
+			if (result.status === 404 && !custom) {
+				const advertised = await advertisedImageModel();
+				if (advertised && advertised !== targetModel) {
+					await result.body?.cancel();
+					result = await send(advertised);
+				}
+			}
 			if (result.ok) return result;
 			const text = await result.text();
 			throw cloudCodeAssistError(

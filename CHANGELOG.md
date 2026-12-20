@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.20
+
+- Two omp processes signed in to different accounts no longer drop each other's model details from the shared `models.json`: each records its account into the file as it is on disk, under a short lock, instead of rewriting it from the copy it read at start. The cooldown file is updated the same way.
+- On an Intel Mac (or under Rosetta) requests report `arch=amd64` and follow the `darwin_amd64` agy release, matching the helper build that runs, instead of claiming `arm64`.
+- An image request no longer fetches the account's model list first: it uses the image model the stored list names and fetches the list only when that model is not found, or for a configured endpoint.
+- A refused quota check (401, 403 or 429) is no longer followed at once by a second request for the same account. A 429 that names no quota pauses the provider as it does for chat; other refusals end that account's check only. The fallback to the model list remains for endpoints without the quota summary.
+- Usage checks and sign-in resolve the current agy version before their first request, so a new process no longer sends the pinned version first and the current one after.
+- omp 19.8.4 loads the provider again: it stopped with "this omp lacks @oh-my-pi/pi-ai/providers/google-shared#mapStopReasonString" and registered no google-antigravity models. Tested with omp 19.8.4; omp 19.8.2 still works.
+- The helper builds are unchanged.
+
 ## 0.1.19
 
 - Gemini 4 Neon, Gemini 4 Carbon and Gemini 4 Hydrogen are listed from the first start, as omp's antigravity-cli lists them, with the context, output limit, efforts and prices of omp's Gemini rows. Once your account's roster is fetched it decides: on a plan without them they disappear from the list.

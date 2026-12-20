@@ -25,7 +25,6 @@ import {
 	isValidThoughtSignature,
 	MAX_EMPTY_STREAM_RETRIES,
 	mapGoogleUsage,
-	mapStopReasonString,
 	mapToolChoice,
 	nextToolCallId,
 	pushToolCallEvents,
@@ -992,7 +991,10 @@ export const streamAntigravity = (
 
 					if (candidate?.finishReason) {
 						sawFinishReason = true;
-						const mapped = mapStopReasonString(candidate.finishReason);
+						// Gemini finish reasons as omp 19.8.2 mapped them (19.8.4 no longer exports that mapping).
+						const reason = candidate.finishReason;
+						const mapped =
+							reason === "STOP" ? "stop" : reason === "MAX_TOKENS" || reason === "CONTINUATION" ? "length" : "error";
 						// Only let a trailing tool call upgrade benign finishes; error finishes
 						// (SAFETY, MALFORMED_FUNCTION_CALL, ...) must surface even with tool calls present.
 						if ((mapped === "stop" || mapped === "length") && output.content.some(b => b.type === "toolCall")) {
