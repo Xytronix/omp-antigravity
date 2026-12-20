@@ -1,22 +1,24 @@
 /**
  * Google Antigravity OAuth.
  *
- * Login is an authorization-code grant with PKCE through a loopback callback
- * on 127.0.0.1:51121, then Cloud Code Assist project discovery: loadCodeAssist,
- * onboarding to the free tier when the account has no tier yet, and a second
- * loadCodeAssist for the project and tier. The stored credential and the API
- * key keep the shapes of omp's former built-in google-antigravity login, so
- * credentials it stored keep working. Requests to Google's OAuth, userinfo, and
- * Cloud Code Assist endpoints go out as Google's agy CLI sends them (see `google-http`).
+ * Login is agy's own sign-in (`agy acp --login`): an authorization-code grant
+ * with PKCE whose redirect is Antigravity's hosted page, from which the user
+ * pastes the code (or the page's full address) back, then Cloud Code Assist
+ * project discovery: loadCodeAssist, onboarding to the free tier when the
+ * account has no tier yet, and a second loadCodeAssist for the project and
+ * tier. The stored credential and the API key keep the shapes of omp's former
+ * built-in google-antigravity login, so credentials it stored keep working.
+ * Requests to Google's OAuth and Cloud Code Assist endpoints go out as
+ * Google's agy CLI sends them (see `google-http`).
  */
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { OAuthCallbackFlow } from "@oh-my-pi/pi-ai/oauth/callback-server";
-import { generatePKCE } from "@oh-my-pi/pi-ai/oauth/pkce";
 import type { OAuthController, OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai/oauth/types";
 import { raceWithSignal } from "@oh-my-pi/pi-ai/utils/abort";
 import { type } from "@oh-my-pi/omptype";
+import { logger } from "@oh-my-pi/pi-utils";
 import { antigravityHeaders, ensureAntigravityVersion } from "./client-identity";
-import { googleFetch } from "./google-http";
+import { type GoogleClient, type GoogleRequestInit, googleFetch } from "./google-http";
 import { PROVIDER_ID, PROVIDER_NAME, SUPPORTED_ROUTES } from "./constants";
 import { providerCooldowns } from "./cooldown";
 import { refreshMode } from "./refresh-mode";
@@ -30,22 +32,24 @@ const CLIENT_ID = atob(
 	"MTA3MTAwNjA2MDU5MS10bWhzc2luMmgyMWxjcmUyMzV2dG9sb2poNGc0MDNlcC5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbQ==",
 );
 const CLIENT_SECRET = atob("R09DU1BYLUs1OEZXUjQ4NkxkTEoxbUxCOHNYQzR6NnFEQWY=");
-const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
+/** agy's redirect: Antigravity's hosted page, which shows the code to paste back. agy never listens on loopback for it. */
+const REDIRECT_URI = "https://antigravity.google/oauth-callback";
 /** The one header agy's Go OAuth client sets on token requests; Go adds Host, User-Agent, Content-Length and Accept-Encoding. */
 const TOKEN_REQUEST_HEADERS = Object.freeze({ "Content-Type": "application/x-www-form-urlencoded" });
+/** The scope Antigravity's Remote Agents (`aicode.googleapis.com`) require. */
+export const AICODE_SCOPE = "https://www.googleapis.com/auth/aicode";
+/** agy's scopes, in agy's order. */
 const SCOPES = [
 	"https://www.googleapis.com/auth/cloud-platform",
 	"https://www.googleapis.com/auth/userinfo.email",
 	"https://www.googleapis.com/auth/userinfo.profile",
 	"https://www.googleapis.com/auth/cclog",
 	"https://www.googleapis.com/auth/experimentsandconfigs",
-	"https://www.googleapis.com/auth/aicode",
+	AICODE_SCOPE,
+	"openid",
 ];
-const CALLBACK_PORT = 51121;
-const CALLBACK_PATH = "/oauth-callback";
-const CALLBACK_HOSTNAME = "127.0.0.1";
 /**
  * Access tokens are stored as expiring this long before Google's `expires_in`:
  * agy 1.5.26 treats its token as expired 5 minutes early and refreshes it at
@@ -78,7 +82,7 @@ function throwIfLoginCancelled(signal: AbortSignal | undefined): void {
 }
 
 /** Helper fetch with the controller signal plus a per-request timeout, so a stalled endpoint fails login instead of hanging it. */
-async function oauthFetch(url: string, init: RequestInit, options: { signal?: AbortSignal; timeoutMs?: number }): Promise<Response> {
+async function oauthFetch(url: string, init: GoogleRequestInit, options: { signal?: AbortSignal; timeoutMs?: number }): Promise<Response> {
 	const timeoutMs = options.timeoutMs ?? OAUTH_REQUEST_TIMEOUT_MS;
 	const timeoutSignal = AbortSignal.timeout(timeoutMs);
 	const requestSignal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
@@ -121,6 +125,21 @@ export function goFormEncode(params: Record<string, string>): string {
 		.join("&");
 }
 
+/**
+ * The Go client agy sends each token request with: the code exchange goes
+ * through golang.org/x/oauth2's default client (Go's default transport,
+ * HTTP/2), a refresh through agy's API client (HTTP/1.1).
+ */
+const TOKEN_CLIENT: Readonly<Record<"token-exchange" | "token-refresh", GoogleClient>> = {
+	"token-exchange": "updater",
+	"token-refresh": "api",
+};
+
+/**
+ * One token request. agy never sends a `scope` parameter here, and neither
+ * does this: without it Google returns a token for the whole grant, so no
+ * exchange or refresh can narrow it.
+ */
 async function postTokenRequest(
 	params: Record<string, string>,
 	kind: "token-exchange" | "token-refresh",
@@ -130,7 +149,7 @@ async function postTokenRequest(
 	try {
 		response = await oauthFetch(
 			TOKEN_URL,
-			{ method: "POST", headers: TOKEN_REQUEST_HEADERS, body: goFormEncode(params) },
+			{ method: "POST", headers: TOKEN_REQUEST_HEADERS, body: goFormEncode(params), client: TOKEN_CLIENT[kind] },
 			{ signal },
 		);
 	} catch (cause) {
@@ -163,7 +182,7 @@ async function postTokenRequest(
 	return body as Record<string, unknown>;
 }
 
-/** Project a token response onto the credential fields (access, refresh, expiry). */
+/** Project a token response onto the credential fields (access, refresh, expiry, granted scopes). */
 function mapTokenResponse(body: Record<string, unknown>, previousRefresh?: string): OAuthCredentials {
 	const access = body.access_token;
 	if (typeof access !== "string" || access.length === 0) {
@@ -180,27 +199,51 @@ function mapTokenResponse(body: Record<string, unknown>, previousRefresh?: strin
 		});
 	}
 	const refresh = typeof body.refresh_token === "string" && body.refresh_token ? body.refresh_token : previousRefresh;
-	return { access, refresh: refresh ?? "", expires: Date.now() + seconds * 1000 - EXPIRY_SKEW_MS };
+	const credentials: OAuthCredentials = { access, refresh: refresh ?? "", expires: Date.now() + seconds * 1000 - EXPIRY_SKEW_MS };
+	if (typeof body.scope === "string" && body.scope) credentials.scope = body.scope;
+	return credentials;
 }
 
-/** Bearer userinfo lookup; failures leave the email unset. */
-export async function withUserinfoEmail(credentials: OAuthCredentials, signal: AbortSignal | undefined): Promise<OAuthCredentials> {
+/**
+ * The account email from the token response's OpenID `id_token`, as agy
+ * reads it after sign-in instead of asking userinfo. The token comes straight
+ * from Google's token endpoint, so its payload is read without verification.
+ */
+export function idTokenEmail(body: Record<string, unknown>): string | undefined {
+	const idToken = body.id_token;
+	if (typeof idToken !== "string") return undefined;
+	const payload = idToken.split(".")[1];
+	if (!payload) return undefined;
 	try {
-		const response = await oauthFetch(
-			USERINFO_URL,
-			{ method: "GET", headers: { Authorization: `Bearer ${credentials.access}` } },
-			{ signal },
-		);
-		if (!response.ok) return credentials;
-		const body: unknown = await response.json();
-		if (body && typeof body === "object" && "email" in body && typeof body.email === "string" && body.email) {
-			return { ...credentials, email: body.email };
+		const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+		if (claims && typeof claims === "object" && "email" in claims && typeof claims.email === "string" && claims.email) {
+			return claims.email;
 		}
-		return credentials;
 	} catch {
-		throwIfLoginCancelled(signal);
-		return credentials;
+		// A malformed id_token leaves the email unset.
 	}
+	return undefined;
+}
+
+/** Whether a recorded grant lacks the aicode scope; a credential stored before scopes were recorded is unknown, not lacking. */
+export function lacksAicodeScope(scope: string | undefined): boolean {
+	return scope !== undefined && !scope.split(/\s+/).includes(AICODE_SCOPE);
+}
+
+/** Accounts this process already told about a grant without aicode. */
+const aicodeWarned = new Set<string>();
+
+function aicodeMissingMessage(email: string | undefined): string {
+	return `${PROVIDER_ID}: the sign-in${email ? ` of ${email}` : ""} has no aicode permission, which agy's sign-in has and Antigravity Remote Agents require. Run \`omp login ${PROVIDER_ID}\` again and allow every permission Google asks for.`;
+}
+
+/** Logs, once per account and process, that a grant lacks aicode. */
+function warnIfAicodeMissing(credentials: OAuthCredentials): void {
+	if (!lacksAicodeScope(credentials.scope)) return;
+	const account = credentials.email ?? credentials.projectId ?? credentials.refresh;
+	if (aicodeWarned.has(account)) return;
+	aicodeWarned.add(account);
+	logger.warn(aicodeMissingMessage(credentials.email));
 }
 
 // ---------------------------------------------------------------------------
@@ -419,44 +462,69 @@ export async function discoverProject(
 // Login / refresh / API key
 // ---------------------------------------------------------------------------
 
+/** Shown with the sign-in link, after agy's own wording. */
+const PASTE_INSTRUCTIONS =
+	"Sign in with Google in your browser, then paste the authorization code, or the full address of the page you land on.";
+
+/** A controller that can take the pasted code: the host's paste prompt, or a plain prompt where the host has none. */
+function pasteController(callbacks: OAuthLoginCallbacks): OAuthController {
+	if (callbacks.onManualCodeInput) return callbacks;
+	return {
+		onAuth: info => callbacks.onAuth(info),
+		onProgress: message => callbacks.onProgress?.(message),
+		onPrompt: prompt => callbacks.onPrompt(prompt),
+		onManualCodeInput: () =>
+			callbacks.onPrompt({ message: "Paste the authorization code, or the full address of the page you land on", placeholder: "authorization code" }),
+		signal: callbacks.signal,
+		fetch: callbacks.fetch,
+	};
+}
+
 class AntigravityLoginFlow extends OAuthCallbackFlow {
 	#verifier = "";
 
 	constructor(ctrl: OAuthController) {
-		super(ctrl, { preferredPort: CALLBACK_PORT, callbackPath: CALLBACK_PATH, callbackHostname: CALLBACK_HOSTNAME });
+		// agy binds no listener: Google redirects to Antigravity's page and the user pastes the code back.
+		super(ctrl, { preferredPort: 0, redirectUri: REDIRECT_URI, manualInputOnly: true, allowPortFallback: false });
 	}
 
+	/** agy's state: 16 random bytes, base64url without padding. */
+	override generateState(): string {
+		return Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
+	}
+
+	/**
+	 * agy's authorize URL: golang.org/x/oauth2's parameters, keys sorted and
+	 * escaped as Go's `url.Values.Encode` writes them, with its PKCE (a 32-byte
+	 * verifier and its S256 challenge).
+	 */
 	async generateAuthUrl(state: string, redirectUri: string): Promise<{ url: string; instructions?: string }> {
-		const pkce = await generatePKCE();
-		this.#verifier = pkce.verifier;
-		const params = new URLSearchParams({
-			client_id: CLIENT_ID,
-			response_type: "code",
-			redirect_uri: redirectUri,
-			scope: SCOPES.join(" "),
-			code_challenge: pkce.challenge,
-			code_challenge_method: "S256",
-			state,
+		this.#verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+		const query = goFormEncode({
 			access_type: "offline",
+			client_id: CLIENT_ID,
+			code_challenge: Bun.SHA256.hash(this.#verifier, "base64url"),
+			code_challenge_method: "S256",
 			prompt: "consent",
+			redirect_uri: redirectUri,
+			response_type: "code",
+			scope: SCOPES.join(" "),
+			state,
 		});
-		return { url: `${AUTHORIZE_URL}?${params.toString()}`, instructions: "Complete the sign-in in your browser." };
+		return { url: `${AUTHORIZE_URL}?${query}`, instructions: PASTE_INSTRUCTIONS };
 	}
 
 	async exchangeToken(code: string, _state: string, redirectUri: string): Promise<OAuthCredentials> {
 		const signal = this.ctrl.signal;
 		throwIfLoginCancelled(signal);
-		// Providers may echo `code#state`; only the code is exchanged.
-		const fragment = code.indexOf("#");
-		const exchangeCode = fragment >= 0 ? code.slice(0, fragment) : code;
 		const body = await postTokenRequest(
 			{
-				grant_type: "authorization_code",
 				client_id: CLIENT_ID,
 				client_secret: CLIENT_SECRET,
-				code: exchangeCode,
-				redirect_uri: redirectUri,
+				code,
 				code_verifier: this.#verifier,
+				grant_type: "authorization_code",
+				redirect_uri: redirectUri,
 			},
 			"token-exchange",
 			signal,
@@ -468,8 +536,9 @@ class AntigravityLoginFlow extends OAuthCallbackFlow {
 				provider: PROVIDER_ID,
 			});
 		}
-		const credentials = await withUserinfoEmail(mapTokenResponse(body), signal);
-		throwIfLoginCancelled(signal);
+		const credentials = mapTokenResponse(body);
+		const email = idTokenEmail(body);
+		if (email) credentials.email = email;
 		let discovered: DiscoveredProject;
 		try {
 			discovered = await discoverProject(credentials.access, { onProgress: this.ctrl.onProgress, signal });
@@ -481,11 +550,14 @@ class AntigravityLoginFlow extends OAuthCallbackFlow {
 				provider: PROVIDER_ID,
 			});
 		}
-		return { ...credentials, ...discovered };
+		const signedIn = { ...credentials, ...discovered };
+		if (lacksAicodeScope(signedIn.scope)) this.ctrl.onProgress?.(aicodeMissingMessage(signedIn.email));
+		warnIfAicodeMissing(signedIn);
+		return signedIn;
 	}
 }
 
-/** Interactive login: risk acknowledgement, browser OAuth, project discovery. */
+/** Interactive login: risk acknowledgement, then agy's sign-in with the pasted code, then project discovery. */
 export async function loginAntigravity(callbacks: OAuthLoginCallbacks): Promise<AntigravityCredentials> {
 	const answer = await callbacks.onPrompt({
 		message: `${PROVIDER_NAME}: use at your own risk\n\n${LOGIN_WARNING}\n\nType "yes" to accept the risk and continue`,
@@ -493,7 +565,7 @@ export async function loginAntigravity(callbacks: OAuthLoginCallbacks): Promise<
 		riskAcknowledgement: true,
 	});
 	if (answer.trim().toLowerCase() !== "yes") throw new AIError.LoginCancelledError();
-	return new AntigravityLoginFlow(callbacks).login();
+	return new AntigravityLoginFlow(pasteController(callbacks)).login();
 }
 
 /** The host refreshes on use when an access token is this close to expiry (`OAUTH_REFRESH_SKEW_MS`). */
@@ -519,6 +591,8 @@ export function refreshNotNeeded(credentials: OAuthCredentials, reason: string |
 /**
  * Refresh-token grant. A refresh never reports the project or tier, so both
  * carry over from the stored credential, which must already have a project.
+ * Google reports the grant's scopes with the new token; a grant without
+ * aicode (a sign-in from before this extension asked for it) is logged once.
  */
 export async function refreshAntigravityToken(credentials: OAuthCredentials, signal?: AbortSignal): Promise<AntigravityCredentials> {
 	const stored = credentials as AntigravityCredentials;
@@ -530,21 +604,22 @@ export async function refreshAntigravityToken(credentials: OAuthCredentials, sig
 	}
 	const body = await postTokenRequest(
 		{
-			grant_type: "refresh_token",
-			refresh_token: stored.refresh,
 			client_id: CLIENT_ID,
 			client_secret: CLIENT_SECRET,
+			grant_type: "refresh_token",
+			refresh_token: stored.refresh,
 		},
 		"token-refresh",
 		signal,
 	);
-	const refreshed = mapTokenResponse(body, stored.refresh);
-	return {
+	const refreshed: AntigravityCredentials = {
 		...stored,
-		...refreshed,
+		...mapTokenResponse(body, stored.refresh),
 		projectId: stored.projectId,
 		...(stored.userTier ? { userTier: stored.userTier } : {}),
 	};
+	warnIfAicodeMissing(refreshed);
+	return refreshed;
 }
 
 /**

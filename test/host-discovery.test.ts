@@ -419,9 +419,9 @@ describe("account roster across idle time and subagents", () => {
 		const google = recordGoogleRequests(index => {
 			const url = google.calls[index]!.url;
 			if (url.includes("/token")) {
-				return Response.json({ access_token: "login-access", refresh_token: "login-refresh", expires_in: 3599, token_type: "Bearer" });
+				const idToken = `e30.${Buffer.from(JSON.stringify({ email: "account-1@example.test" })).toString("base64url")}.sig`;
+				return Response.json({ access_token: "login-access", refresh_token: "login-refresh", expires_in: 3599, token_type: "Bearer", id_token: idToken });
 			}
-			if (url.includes("userinfo")) return Response.json({ email: "account-1@example.test" });
 			if (url.includes(":loadCodeAssist")) {
 				return Response.json({ currentTier: { id: "standard-tier" }, cloudaicompanionProject: "project-login" });
 			}

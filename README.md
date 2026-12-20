@@ -32,7 +32,7 @@ On first use the extension downloads a small helper program from this repository
 omp login google-antigravity
 ```
 
-The login asks you to type `yes` to accept the ban risk, then opens Google's sign-in page. After that, the account's models appear in the model picker and in `omp models google-antigravity`.
+The login asks you to type `yes` to accept the ban risk, then shows a Google sign-in link, as `agy` does. Sign in, then paste the authorization code from the page you land on, or that page's full address. After that, the account's models appear in the model picker and in `omp models google-antigravity`. If the log says a sign-in has no aicode permission, sign in again and allow every permission Google asks for.
 
 ## Account safety
 

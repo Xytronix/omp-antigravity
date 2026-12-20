@@ -17,8 +17,9 @@ import { resolveHelperPath } from "./helper-install";
 
 /**
  * The agy client a request imitates: `api`, the client for Google's APIs
- * (OAuth, userinfo, Cloud Code Assist; HTTP/1.1 only), or `updater`, Go's
- * default client (HTTP/2) that fetches agy's update manifest.
+ * (token refresh, Cloud Code Assist; HTTP/1.1 only), or `updater`, Go's
+ * default client (HTTP/2), which agy fetches its update manifest with and
+ * golang.org/x/oauth2 sends the sign-in's code exchange with.
  */
 export type GoogleClient = "api" | "updater";
 export type GoogleRequestInit = RequestInit & { client?: GoogleClient };

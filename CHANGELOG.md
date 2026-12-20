@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.25
+
+- Sign-in works as `agy` 1.6.1's own: Google redirects to Antigravity's page instead of a local port on 127.0.0.1, and you paste the authorization code shown there, or that page's full address, back into omp. The sign-in link has agy's endpoint, parameter order and scopes (`openid` included), and the code exchange goes out as agy sends it. The account email comes from the sign-in itself, so no separate userinfo request is made.
+- Logins record the permissions Google granted. A login without the `aicode` permission, which agy's sign-in has and Antigravity Remote Agents require, is reported once in the log with a request to sign in again; older logins are checked the next time their token is refreshed, with no extra request.
+- Token requests never ask for a narrower scope, so a refreshed token keeps every permission of the login.
+- The helper builds are unchanged.
+
 ## 0.1.24
 
 - New opt-in `OMP_ANTIGRAVITY_TOOL_NAMES=agy-mcp`: omp tools with an `agy` counterpart go out as with `agy`, and every other tool goes out as `mcp_workspace_<name>`, a tool of a local `workspace` MCP server the extension runs inside omp. Calls still run in omp with its approvals, cancellation and session history, and tools of MCP servers you configured keep their names. omp's prompts keep naming tools the omp way in this mode.

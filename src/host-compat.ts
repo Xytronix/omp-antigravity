@@ -13,7 +13,6 @@ import * as omptype from "@oh-my-pi/omptype";
 import * as dialect from "@oh-my-pi/pi-ai/dialect";
 import * as aiError from "@oh-my-pi/pi-ai/error";
 import * as callbackServer from "@oh-my-pi/pi-ai/oauth/callback-server";
-import * as pkce from "@oh-my-pi/pi-ai/oauth/pkce";
 import * as anthropicImages from "@oh-my-pi/pi-ai/providers/anthropic-images";
 import * as googleShared from "@oh-my-pi/pi-ai/providers/google-shared";
 import * as inferenceHeaders from "@oh-my-pi/pi-ai/providers/inference-headers";
@@ -69,7 +68,6 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 		],
 	],
 	["@oh-my-pi/pi-ai/oauth/callback-server", callbackServer, ["OAuthCallbackFlow"]],
-	["@oh-my-pi/pi-ai/oauth/pkce", pkce, ["generatePKCE"]],
 	["@oh-my-pi/pi-ai/providers/anthropic-images", anthropicImages, ["prepareAnthropicImageContext"]],
 	[
 		"@oh-my-pi/pi-ai/providers/google-shared",

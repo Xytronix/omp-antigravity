@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { getAntigravityUserAgent } from "../src/client-identity";
 import { googleFetch, HelperProcess, setGoogleFetchForTesting } from "../src/google-http";
 import { installHelper } from "../src/helper-install";
-import { refreshAntigravityToken, withUserinfoEmail } from "../src/oauth";
+import { refreshAntigravityToken } from "../src/oauth";
 import { streamSimpleAntigravity } from "../src/transport/stream-simple";
 import {
 	antigravityModel,
@@ -90,26 +90,6 @@ describe("requests to Google", () => {
 		expect(fields[1]![1]).toStartWith("GOCSPX-");
 		// Go's query escaping: only A-Z a-z 0-9 - _ . ~ stay literal, a space is `+`.
 		expect(fields.slice(2).map(field => field.join("="))).toEqual(["grant_type=refresh_token", "refresh_token=1%2F%2F0gAb-c_d.e~f%2Bg+h"]);
-	});
-
-	it("looks up the account email with agy's userinfo request", async () => {
-		const userinfo = JSON.stringify({ id: "1", email: "a@example.test", verified_email: true });
-		const server = rawHttpServer(
-			() => `HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=UTF-8\r\nContent-Length: ${userinfo.length}\r\n\r\n${userinfo}`,
-			{ tls: GOOGLEAPIS_TEST_TLS },
-		);
-		const proxy = await connectProxy(target => (target === "www.googleapis.com:443" ? server.port : undefined));
-		try {
-			await useHelper({ HTTPS_PROXY: `http://${proxy.address}` });
-			const credentials = await withUserinfoEmail({ access: "tok", refresh: "r", expires: 1 }, undefined);
-			expect(credentials.email).toBe("a@example.test");
-		} finally {
-			proxy.stop();
-			server.stop();
-		}
-		expect(server.requests).toEqual([
-			"GET /oauth2/v2/userinfo HTTP/1.1\r\nHost: www.googleapis.com\r\nUser-Agent: Go-http-client/1.1\r\nAuthorization: Bearer tok\r\nAccept-Encoding: gzip\r\n\r\n",
-		]);
 	});
 
 	it("sends a chat request with agy's headers and streams its SSE response", async () => {

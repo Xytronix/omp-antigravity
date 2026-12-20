@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
+import { logger } from "@oh-my-pi/pi-utils";
 import { PROVIDER_API, PROVIDER_ID } from "../src/constants";
 import { ProviderCooldowns } from "../src/cooldown";
 import { parseAntigravityCredentials } from "../src/credentials";
@@ -6,7 +7,7 @@ import { buildDiscoveredRoster, fetchAntigravityModels, parseAntigravityDiscover
 import { setGoogleFetchForTesting } from "../src/google-http";
 import { hostBelowFloor, missingHostExports } from "../src/host-compat";
 import { buildImageRequest } from "../src/images";
-import { antigravityApiKey, discoverProject, refreshAntigravityToken, refreshNotNeeded, withUserinfoEmail } from "../src/oauth";
+import { antigravityApiKey, discoverProject, loginAntigravity, refreshAntigravityToken, refreshNotNeeded } from "../src/oauth";
 import { FINGERPRINT_PATTERNS, scrubDescriptions, scrubPromptText, scrubSystemBlock } from "../src/prompt-hygiene";
 import { moveSystemContext } from "../src/system-context";
 import { streamSimpleAntigravity } from "../src/transport/stream-simple";
@@ -378,6 +379,138 @@ describe("oauth", () => {
 		expect(refreshed).toMatchObject({ access: "new-access", refresh: "refresh-1", projectId: "proj", userTier: "standard-tier", email: "a@example.test" });
 		expect(refreshed.expires).toBeGreaterThan(Date.now() + 3_000_000);
 		expect(refreshed.expires).toBeLessThan(Date.now() + 3_600_000);
+	});
+
+	const AICODE = "https://www.googleapis.com/auth/aicode";
+	/** A token endpoint, Cloud Code Assist, and nothing else; every request recorded. */
+	const signInGoogle = (tokenResponse: Record<string, unknown>) => {
+		const google = recordGoogleRequests(index => {
+			const url = google.calls[index]!.url;
+			if (url.endsWith("/token")) return Response.json(tokenResponse);
+			if (url.endsWith(":loadCodeAssist")) return Response.json({ currentTier: { id: "standard-tier" }, cloudaicompanionProject: "proj-1" });
+			return Response.json({ error: `unexpected ${url}` }, { status: 500 });
+		});
+		return google.calls;
+	};
+	const signInCallbacks = (paste: (authUrl: URL) => string, onManualCodeInput = true) => {
+		const authUrl = Promise.withResolvers<URL>();
+		const prompts: string[] = [];
+		const progress: string[] = [];
+		const callbacks = {
+			onAuth: (info: { url: string }) => authUrl.resolve(new URL(info.url)),
+			onProgress: (message: string) => progress.push(message),
+			onPrompt: async ({ message }: { message: string }) => {
+				prompts.push(message);
+				return prompts.length === 1 ? "yes" : paste(await authUrl.promise);
+			},
+			...(onManualCodeInput ? { onManualCodeInput: async () => paste(await authUrl.promise) } : {}),
+		};
+		return { callbacks, authUrl: authUrl.promise, prompts, progress };
+	};
+	const idToken = (claims: Record<string, unknown>) => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+
+	it("signs in as agy 1.6.1 does: its authorize URL, a pasted code, its code exchange, the email from the id_token", async () => {
+		const scope = `openid ${AICODE} https://www.googleapis.com/auth/cloud-platform`;
+		const calls = signInGoogle({
+			access_token: "login-access",
+			refresh_token: "login-refresh",
+			expires_in: 3599,
+			scope,
+			token_type: "Bearer",
+			id_token: idToken({ email: "a@example.test" }),
+		});
+		const { callbacks, authUrl, progress } = signInCallbacks(() => "4/0Acode-1");
+		const credentials = await loginAntigravity(callbacks as never);
+		const url = await authUrl;
+
+		expect(`${url.origin}${url.pathname}`).toBe("https://accounts.google.com/o/oauth2/auth");
+		// Go's url.Values.Encode: keys sorted, spaces as `+`, `:` and `/` escaped.
+		expect([...url.searchParams.keys()]).toEqual([
+			"access_type",
+			"client_id",
+			"code_challenge",
+			"code_challenge_method",
+			"prompt",
+			"redirect_uri",
+			"response_type",
+			"scope",
+			"state",
+		]);
+		expect(url.search).toContain("&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&");
+		expect(url.searchParams.get("access_type")).toBe("offline");
+		expect(url.searchParams.get("client_id")).toStartWith("1071006060591-");
+		expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+		expect(url.searchParams.get("prompt")).toBe("consent");
+		expect(url.searchParams.get("response_type")).toBe("code");
+		expect(url.search).toContain(
+			"&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcclog+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fexperimentsandconfigs+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Faicode+openid&",
+		);
+		expect(url.searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{22}$/);
+		expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+		// Only the code exchange, then project discovery: no userinfo lookup, as agy reads the email from the id_token.
+		expect(calls[0]?.url).toBe("https://oauth2.googleapis.com/token");
+		expect(new Set(calls.slice(1).map(call => call.url))).toEqual(new Set(["https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"]));
+		const exchange = calls[0]!;
+		// golang.org/x/oauth2's default client (HTTP/2), only Content-Type set, no `scope` that could narrow the grant.
+		expect(exchange.client).toBe("updater");
+		expect([...exchange.headers]).toEqual([["content-type", "application/x-www-form-urlencoded"]]);
+		const form = String(exchange.body).split("&").map(field => field.split("="));
+		expect(form.map(([key]) => key)).toEqual(["client_id", "client_secret", "code", "code_verifier", "grant_type", "redirect_uri"]);
+		const fields = new URLSearchParams(String(exchange.body));
+		expect(String(exchange.body)).toContain("&code=4%2F0Acode-1&");
+		expect(fields.get("grant_type")).toBe("authorization_code");
+		expect(fields.get("redirect_uri")).toBe("https://antigravity.google/oauth-callback");
+		expect(fields.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect(Bun.SHA256.hash(fields.get("code_verifier")!, "base64url")).toBe(url.searchParams.get("code_challenge")!);
+
+		expect(credentials).toMatchObject({
+			access: "login-access",
+			refresh: "login-refresh",
+			email: "a@example.test",
+			scope,
+			projectId: "proj-1",
+			userTier: "standard-tier",
+		});
+		expect(progress.some(message => message.includes("aicode"))).toBe(false);
+	});
+
+	it("takes the pasted address of the page Google lands on, and asks with a plain prompt where the host has no paste prompt", async () => {
+		const calls = signInGoogle({ access_token: "a", refresh_token: "r", expires_in: 3599, scope: AICODE });
+		const { callbacks, prompts } = signInCallbacks(
+			url => `https://antigravity.google/oauth-callback?state=${url.searchParams.get("state")}&code=4%2F0Acode-2&scope=x`,
+			false,
+		);
+		await loginAntigravity(callbacks as never);
+		expect(prompts).toHaveLength(2);
+		expect(new URLSearchParams(String(calls[0]!.body)).get("code")).toBe("4/0Acode-2");
+	});
+
+	it("tells the user to sign in again when the grant lacks aicode", async () => {
+		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			signInGoogle({ access_token: "a", refresh_token: "r", expires_in: 3599, scope: "openid https://www.googleapis.com/auth/cloud-platform" });
+			const { callbacks, progress } = signInCallbacks(() => "4/0Acode-3");
+			await loginAntigravity(callbacks as never);
+			expect(progress.filter(message => message.includes("omp login google-antigravity"))).toHaveLength(1);
+
+			// A stored login from before scopes were recorded learns its grant from the next refresh, which asks for no scope.
+			const calls = signInGoogle({ access_token: "new", expires_in: 3599, scope: "https://www.googleapis.com/auth/cloud-platform openid" });
+			const stored = { access: "old", refresh: "r-old", expires: 0, projectId: "p", email: "old@example.test" };
+			const refreshed = await refreshAntigravityToken(stored);
+			await refreshAntigravityToken(refreshed);
+			expect(refreshed.scope).toBe("https://www.googleapis.com/auth/cloud-platform openid");
+			expect(calls[0]!.client).toBe("api");
+			expect(new URLSearchParams(String(calls[0]!.body)).has("scope")).toBe(false);
+			const notices = warn.mock.calls.map(([message]) => String(message)).filter(message => message.includes("aicode"));
+			expect(notices.filter(message => message.includes("old@example.test"))).toHaveLength(1);
+
+			// A refresh response without `scope` keeps the recorded grant.
+			signInGoogle({ access_token: "newer", expires_in: 3599 });
+			expect((await refreshAntigravityToken({ ...refreshed, scope: `${AICODE} openid` })).scope).toBe(`${AICODE} openid`);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
 	it("refreshes only on use by default and with off: never for a usage probe or a sweep of a still-valid token, always for auth recovery", async () => {

@@ -9,7 +9,7 @@ import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getAntigravityUserAgent } from "../src/client-identity";
 import { PROVIDER_API, PROVIDER_ID } from "../src/constants";
 import { providerCooldowns } from "../src/cooldown";
-import { setGoogleFetchForTesting } from "../src/google-http";
+import { type GoogleClient, type GoogleRequestInit, setGoogleFetchForTesting } from "../src/google-http";
 import { helperAssetName } from "../src/helper-install";
 import { STATIC_ROWS } from "../src/models/catalog";
 
@@ -104,6 +104,8 @@ export interface Captured {
 	url: string;
 	headers: Headers;
 	body: unknown;
+	/** The Go client the helper would send the request with. */
+	client: GoogleClient | undefined;
 }
 
 /** A Cloud Code Assist call carries exactly agy's captured header set: token, JSON content type, the CLI User-Agent. */
@@ -118,7 +120,7 @@ export function expectCapturedHeaders(call: Captured, token: string): void {
 /** Answers every request to Google from `respond`, in place of the helper, and records it; `fetch` is the recorder. */
 export function recordGoogleRequests(respond: (index: number) => Response): { fetch: typeof fetch; calls: Captured[] } {
 	const calls: Captured[] = [];
-	const impl = async (input: string | URL | Request, init?: RequestInit) => {
+	const impl = async (input: string | URL | Request, init?: GoogleRequestInit) => {
 		const url = input instanceof Request ? input.url : String(input);
 		let body: unknown = init?.body;
 		if (typeof body === "string") {
@@ -128,7 +130,7 @@ export function recordGoogleRequests(respond: (index: number) => Response): { fe
 				// Form bodies stay raw.
 			}
 		}
-		calls.push({ url, headers: new Headers(init?.headers), body });
+		calls.push({ url, headers: new Headers(init?.headers), body, client: init?.client });
 		return respond(calls.length - 1);
 	};
 	const recorder = Object.assign(impl, { preconnect: fetch.preconnect }) as typeof fetch;
