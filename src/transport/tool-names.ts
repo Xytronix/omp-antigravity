@@ -1,9 +1,10 @@
 /**
- * Opt-in agy tool names (`OMP_ANTIGRAVITY_TOOL_NAMES=agy`): omp's tools that
- * have a counterpart among the tools agy 1.6.1 declares (captured on the
- * wire) go out under agy's tool and parameter names, in declarations and
+ * Opt-in agy tool names (`OMP_ANTIGRAVITY_TOOL_NAMES=agy` or `agy-mcp`): omp's
+ * tools that have a counterpart among the tools agy 1.6.1 declares (captured on
+ * the wire) go out under agy's tool and parameter names, in declarations and
  * replayed calls, and calls coming back are mapped to omp's names. Only the
- * request is rewritten; omp and the session keep omp's names.
+ * request is rewritten; omp and the session keep omp's names. With `agy-mcp`
+ * every other tool goes out as a tool of the local `workspace` MCP server.
  */
 import type { Context, Tool } from "@oh-my-pi/pi-ai/types";
 
@@ -23,9 +24,10 @@ const AGY_TOOLS: Readonly<Record<string, { name: string; params: Readonly<Record
 /** Prefix for a caller tool whose own name is the agy name another tool takes. */
 const ESCAPE_PREFIX = "omp_";
 
-/** Whether OMP_ANTIGRAVITY_TOOL_NAMES asks for agy's tool names. */
-export function usesAgyToolNames(): boolean {
-	return process.env.OMP_ANTIGRAVITY_TOOL_NAMES === "agy";
+/** The tool naming OMP_ANTIGRAVITY_TOOL_NAMES asks for; unset or unknown keeps omp's names. */
+export function agyToolNameMode(): "agy" | "agy-mcp" | undefined {
+	const mode = process.env.OMP_ANTIGRAVITY_TOOL_NAMES;
+	return mode === "agy" || mode === "agy-mcp" ? mode : undefined;
 }
 
 export interface AgyToolNameCodec {
@@ -44,6 +46,26 @@ function renameKeys(args: Record<string, unknown>, names: Readonly<Record<string
 }
 
 /**
+ * The agy tool a caller tool maps to: its name has a counterpart and its wire
+ * schema `properties` has every listed parameter, none clashing with an agy
+ * parameter name it would be renamed to.
+ */
+function agyCounterpart(tool: Tool, properties: readonly string[]): (typeof AGY_TOOLS)[string] | undefined {
+	const agy = Object.hasOwn(AGY_TOOLS, tool.name) ? AGY_TOOLS[tool.name]! : undefined;
+	if (!agy) return undefined;
+	const sources = Object.keys(agy.params);
+	const clean =
+		sources.every(param => properties.includes(param)) &&
+		sources.every(param => agy.params[param] === param || !properties.includes(agy.params[param]!));
+	return clean ? agy : undefined;
+}
+
+/** Whether a caller tool goes out as one of agy's own tools; `propertiesOf` as for `agyToolNameCodec`. */
+export function isAgyNativeTool(tool: Tool, propertiesOf: (tool: Tool) => readonly string[]): boolean {
+	return agyCounterpart(tool, propertiesOf(tool)) !== undefined;
+}
+
+/**
  * Per-request bijection over every tool name the request carries. `propertiesOf`
  * gives a declared tool's wire schema properties. A caller tool named like the
  * agy tool another tool maps to, and any `omp_`-prefixed name over such a name,
@@ -52,14 +74,8 @@ function renameKeys(args: Record<string, unknown>, names: Readonly<Record<string
 export function agyToolNameCodec(context: Context, propertiesOf: (tool: Tool) => readonly string[]): AgyToolNameCodec {
 	const mapped = new Map<string, { name: string; params: Readonly<Record<string, string>>; back: Record<string, string> }>();
 	for (const tool of context.tools ?? []) {
-		const agy = Object.hasOwn(AGY_TOOLS, tool.name) ? AGY_TOOLS[tool.name]! : undefined;
-		if (!agy) continue;
-		const properties = propertiesOf(tool);
-		const sources = Object.keys(agy.params);
-		const clean =
-			sources.every(param => properties.includes(param)) &&
-			sources.every(param => agy.params[param] === param || !properties.includes(agy.params[param]!));
-		if (clean) {
+		const agy = agyCounterpart(tool, propertiesOf(tool));
+		if (agy) {
 			const back = Object.fromEntries(Object.entries(agy.params).map(([omp, wire]) => [wire, omp]));
 			mapped.set(tool.name, { ...agy, back });
 		}

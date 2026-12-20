@@ -79,7 +79,8 @@ import { moveSystemContext, reportSystemContextMove } from "../system-context";
 import { extractGoogleValidationUrl, formatGoogleValidationRequiredMessage } from "../validation";
 import { normalizeSchemaForCCA, normalizeSchemaForGoogle } from "./schema/normalize";
 import { GoogleTextBlocks } from "./text-blocks";
-import { type AgyToolNameCodec, agyToolNameCodec, usesAgyToolNames } from "./tool-names";
+import { type AgyToolNameCodec, agyToolNameCodec, agyToolNameMode, isAgyNativeTool } from "./tool-names";
+import { type WorkspaceTools, workspaceTools } from "./workspace-mcp";
 
 export type { GoogleThinkingLevel };
 
@@ -598,6 +599,8 @@ export const streamAntigravity = (
 			timestamp: Date.now(),
 		};
 		let rawRequestDump: RawHttpRequestDump | undefined;
+		// `agy-mcp` tool names: the workspace MCP server of this request, cancelled if the stream fails.
+		let openWorkspace: WorkspaceTools | undefined;
 
 		try {
 			const apiKeyRaw = options?.apiKey;
@@ -645,14 +648,34 @@ export const streamAntigravity = (
 			// skipped discovery (fresh model cache) must still send the current one.
 			// Resolved before the body is built: its `userAgent` names the version too.
 			await ensureAntigravityVersion(options?.signal);
-			const toolNames = usesAgyToolNames()
-				? agyToolNameCodec(requestContext, tool => Object.keys((toolWireSchema(tool).properties as object | undefined) ?? {}))
-				: undefined;
+			const toolNameMode = agyToolNameMode();
+			const propertiesOf = (tool: Tool) => Object.keys((toolWireSchema(tool).properties as object | undefined) ?? {});
+			// With `agy-mcp` the tools without an agy counterpart go out as tools of
+			// the local `workspace` MCP server, which hands their calls to omp.
+			const workspace =
+				toolNameMode === "agy-mcp"
+					? await workspaceTools(requestContext, options, "agy", tool => isAgyNativeTool(tool, propertiesOf))
+					: undefined;
+			openWorkspace = workspace;
+			const wireContext = workspace?.context ?? requestContext;
+			const toolNames = toolNameMode ? agyToolNameCodec(wireContext, propertiesOf) : undefined;
+			const toolChoice = options?.toolChoice;
 			let requestBody = buildRequest(
 				model,
-				requestContext,
+				wireContext,
 				projectId,
-				options,
+				workspace && toolChoice && typeof toolChoice !== "string"
+					? {
+							...options,
+							toolChoice: {
+								...toolChoice,
+								allowedFunctionNames: toolChoice.allowedFunctionNames.map(name => workspace.encode(name)) as [
+									string,
+									...string[],
+								],
+							},
+						}
+					: options,
 				accountKey,
 				toolNames,
 			);
@@ -703,9 +726,10 @@ export const streamAntigravity = (
 					traits.streamFirstEventTimeoutMs ?? DEFAULT_FIRST_EVENT_TIMEOUT_MS,
 				);
 			const callerSignal = options?.signal;
-			const declaredToolNames = new Set(
-				context.tools?.flatMap(t => (toolNames ? [t.name, toolNames.name(t.name)] : [t.name])) ?? [],
-			);
+			const declaredToolNames = new Set([
+				...(context.tools?.map(t => t.name) ?? []),
+				...(wireContext.tools?.map(t => toolNames?.name(t.name) ?? t.name) ?? []),
+			]);
 			const isFlashLeakModel = traits.flashStreamLeakWorkaround;
 
 			// The stream's `start` event goes out once, before the first content.
@@ -964,17 +988,20 @@ export const streamAntigravity = (
 									!providedId || output.content.some(b => b.type === "toolCall" && b.id === providedId);
 								const toolCallId = needsNewId ? nextToolCallId(part.functionCall.name || "tool") : providedId;
 
+								const wireCall = {
+									name: part.functionCall.name || "",
+									arguments: (part.functionCall.args ?? {}) as Record<string, unknown>,
+								};
+								const decoded = toolNames ? toolNames.decode(wireCall.name, wireCall.arguments) : wireCall;
 								const toolCall: ToolCall = {
 									type: "toolCall",
 									id: toolCallId,
-									...(toolNames
-										? toolNames.decode(part.functionCall.name || "", (part.functionCall.args ?? {}) as Record<string, unknown>)
-										: {
-												name: part.functionCall.name || "",
-												arguments: (part.functionCall.args ?? {}) as Record<string, unknown>,
-											}),
+									name: workspace ? workspace.decode(decoded.name) : decoded.name,
+									arguments: decoded.arguments,
 									...(part.thoughtSignature && { thoughtSignature: part.thoughtSignature }),
 								};
+								// A workspace tool's call reaches omp only once the MCP server has accepted it.
+								if (workspace) await workspace.dispatch(toolCall);
 
 								output.content.push(toolCall);
 								ensureStarted();
@@ -1196,6 +1223,8 @@ export const streamAntigravity = (
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
+			// Workspace calls accepted during a failed or aborted stream never reach omp.
+			await openWorkspace?.cancel();
 			const result = await AIError.finalize(error, { api: model.api, signal: options?.signal, rawRequestDump });
 			output.stopReason = result.stopReason;
 			output.errorStatus = result.status;

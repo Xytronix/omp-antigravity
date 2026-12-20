@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
-import type { Context } from "@oh-my-pi/pi-ai/types";
+import type { AssistantMessageEvent, Context, ProviderSessionState, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai/types";
 import { PROVIDER_API, PROVIDER_ID } from "../src/constants";
 import { setGoogleFetchForTesting } from "../src/google-http";
 import { streamSimpleAntigravity } from "../src/transport/stream-simple";
@@ -99,5 +99,129 @@ describe("agy tool names", () => {
 			["grep", { pattern: "x" }],
 			["edit", { input: "y" }],
 		]);
+	});
+});
+
+describe("agy-mcp tool names", () => {
+	const mcpContext: Context = {
+		...context,
+		tools: [
+			...context.tools!,
+			// A tool of an MCP server the user configured keeps its own name.
+			{ name: "mcp__docs__lookup", description: "Look up docs", parameters: schema({ q: { type: "string" } }, ["q"]) },
+		],
+	};
+	const model = antigravityModel("gemini-3.1-pro");
+	const replyParts = [
+		{ functionCall: { id: "c-read", name: "read_file", args: { Path: "b.ts" } }, thoughtSignature: "c3R1Yg==" },
+		{ functionCall: { id: "c-bash", name: "run_command", args: { CommandLine: "ls", timeout: 5 } } },
+		{ functionCall: { id: "c-file", name: "mcp_workspace_read_file", args: { path: "c.ts" } } },
+		{ functionCall: { id: "c-grep", name: "mcp_workspace_grep", args: { pattern: "x", paths: ["src", "test"] } } },
+		{ functionCall: { id: "c-docs", name: "mcp__docs__lookup", args: { q: "y" } } },
+	];
+	const reply = (parts: unknown[], finishReason = "STOP") =>
+		sseResponse([
+			{
+				response: {
+					candidates: [{ content: { role: "model", parts }, finishReason }],
+					usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+				},
+			},
+		]);
+	const wireParts = (body: unknown): Record<string, any>[] =>
+		(body as Record<string, any>).request.contents.flatMap((content: { parts: Record<string, any>[] }) => content.parts);
+
+	async function withWorkspace(run: (options: Record<string, unknown>) => Promise<void>): Promise<void> {
+		const state = new Map<string, ProviderSessionState>();
+		try {
+			await withEnv({ OMP_ANTIGRAVITY_TOOL_NAMES: "agy-mcp" }, () =>
+				run({ apiKey: apiKey(), reasoning: "low", sessionId: "agy-mcp", providerSessionState: state }),
+			);
+		} finally {
+			for (const entry of state.values()) entry.close();
+		}
+	}
+
+	it("send agy's own tools under agy's names, the others as workspace MCP tools, and hand omp every call under its name", async () => {
+		await withWorkspace(async options => {
+			const before = structuredClone(mcpContext);
+			const { calls } = recordGoogleRequests(index => reply(index === 0 ? replyParts : [{ text: "done" }]));
+			const events: AssistantMessageEvent[] = [];
+			const stream = streamSimpleAntigravity(model, mcpContext, options as never);
+			for await (const event of stream) events.push(event);
+			const first = await stream.result();
+			expect(mcpContext).toEqual(before);
+
+			const declarations = (calls[0]!.body as Record<string, any>).request.tools[0].functionDeclarations as { name: string; parameters: { properties: object } }[];
+			expect(declarations.map(tool => tool.name).sort()).toEqual(
+				["read_file", "run_command", "mcp_workspace_edit", "mcp_workspace_grep", "mcp_workspace_read_file", "mcp__docs__lookup"].sort(),
+			);
+			expect(Object.keys(declarations.find(tool => tool.name === "read_file")!.parameters.properties)).toEqual(["Path"]);
+			expect(Object.keys(declarations.find(tool => tool.name === "mcp_workspace_read_file")!.parameters.properties)).toEqual(["path"]);
+			// The other extension's `read_file` takes the workspace name, never an `omp_` alias.
+			expect(declarations.some(tool => tool.name.startsWith("omp_"))).toBe(false);
+			expect(wireParts(calls[0]!.body).find(part => part.functionCall)!.functionCall).toMatchObject({ name: "read_file", args: { Path: "a.ts" } });
+
+			const expected = [
+				["c-read", "read", { path: "b.ts" }],
+				["c-bash", "bash", { command: "ls", timeout: 5 }],
+				["c-file", "read_file", { path: "c.ts" }],
+				["c-grep", "grep", { pattern: "x", paths: ["src", "test"] }],
+				["c-docs", "mcp__docs__lookup", { q: "y" }],
+			];
+			const ended = events.flatMap(event => (event.type === "toolcall_end" ? [event.toolCall] : []));
+			expect(ended.map(call => [call.id, call.name, call.arguments])).toEqual(expected);
+			const toolCalls = first.content.filter((block): block is ToolCall => block.type === "toolCall");
+			expect(toolCalls.map(call => [call.id, call.name, call.arguments])).toEqual(expected);
+			expect(toolCalls[0]!.thoughtSignature).toBe("c3R1Yg==");
+			expect(first.stopReason).toBe("toolUse");
+
+			// omp runs the calls and the next request, on the same session state, replays them with their results.
+			const results: ToolResultMessage[] = toolCalls.map(call => ({
+				role: "toolResult",
+				toolCallId: call.id,
+				toolName: call.name,
+				content: [{ type: "text", text: `${call.name} ran` }],
+				isError: false,
+				timestamp: 5,
+			}));
+			const followUp: Context = { ...mcpContext, messages: [...mcpContext.messages, first, ...results] };
+			const second = await streamSimpleAntigravity(model, followUp, options as never).result();
+			expect(second.stopReason).toBe("stop");
+			const parts = wireParts(calls[1]!.body);
+			expect(parts.filter(part => part.functionCall).map(part => [part.functionCall.id, part.functionCall.name, part.functionCall.args])).toEqual([
+				["call-1", "read_file", { Path: "a.ts" }],
+				...replyParts.map(part => [part.functionCall.id, part.functionCall.name, part.functionCall.args]),
+			]);
+			expect(parts.find(part => part.functionCall?.id === "c-read")!.thoughtSignature).toBe("c3R1Yg==");
+			expect(parts.filter(part => part.functionResponse).map(part => [part.functionResponse.id, part.functionResponse.name])).toEqual([
+				["call-1", "read_file"],
+				...replyParts.map(part => [part.functionCall.id, part.functionCall.name]),
+			]);
+		});
+	});
+
+	it("force a named tool under the name Google sees", async () => {
+		await withWorkspace(async options => {
+			const { calls } = recordGoogleRequests(() => reply([{ text: "done" }]));
+			for (const name of ["grep", "read", "mcp__docs__lookup"]) {
+				await streamSimpleAntigravity(model, mcpContext, { ...options, toolChoice: { type: "tool", name } } as never).result();
+			}
+			expect(calls.map(call => (call.body as Record<string, any>).request.toolConfig?.functionCallingConfig.allowedFunctionNames)).toEqual([
+				["mcp_workspace_grep"],
+				["read_file"],
+				["mcp__docs__lookup"],
+			]);
+		});
+	});
+
+	it("end with an error when the stream fails after a workspace call", async () => {
+		await withWorkspace(async options => {
+			recordGoogleRequests(() => reply([replyParts[3]], "MALFORMED_FUNCTION_CALL"));
+			const result = await streamSimpleAntigravity(model, mcpContext, options as never).result();
+			expect(result.stopReason).toBe("error");
+			const session = (options.providerSessionState as Map<string, { pending: Map<string, unknown> }>).get("agy:workspace:agy-mcp");
+			expect(session?.pending.size).toBe(0);
+		});
 	});
 });

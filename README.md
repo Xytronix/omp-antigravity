@@ -54,9 +54,17 @@ The login asks you to type `yes` to accept the ban risk, then opens Google's sig
 | `OMP_ANTIGRAVITY_STATE_DIR` | Where the extension keeps its state files and the helper |
 | `OMP_ANTIGRAVITY_HELPER` | Run this helper build instead of the downloaded one |
 | `OMP_ANTIGRAVITY_REFRESH` | When access tokens are refreshed: `session` (default) 5 minutes before they expire, for the account an omp session uses while it uses the provider, with its model list fetched at session start and every 6 minutes; `always` whenever omp asks, for every stored account, in and outside sessions; `off` only when a chat request needs a fresh token |
-| `OMP_ANTIGRAVITY_TOOL_NAMES` | `agy` sends omp's read, bash, write, edit and web search tools under the names and parameter names of `agy`'s own tools where their parameters match (calls come back under omp's names); unset sends omp's names |
+| `OMP_ANTIGRAVITY_TOOL_NAMES` | `agy` sends omp's read, bash, write, edit and web search tools under the names and parameter names of `agy`'s own tools where their parameters match (calls come back under omp's names); `agy-mcp` does the same and sends every other tool as a tool of a local `workspace` MCP server (see below); unset sends omp's names |
 | `PI_AI_ANTIGRAVITY_VERSION` | Pin the client version (sent with that release's build number) |
 | `ANTIGRAVITY_PROJECT_ID` | Use a specific Google Cloud project |
+
+### Workspace MCP tools
+
+```sh
+OMP_ANTIGRAVITY_TOOL_NAMES=agy-mcp omp
+```
+
+With `agy-mcp`, omp's tools that have an `agy` counterpart go out as with `agy`. Every other tool goes out as `mcp_workspace_<name>`, a tool of a real MCP server named `workspace` that the extension runs locally inside omp for the session; no `agy` binary is involved. A call Google returns for such a tool is handed to that server, which forwards it to omp under the tool's own name, so omp asks for approval, runs it, cancels it and records it in the session exactly as before, and its result goes back to Google with the next request. Tools of MCP servers you configured keep their names. Nothing else in the request changes: no extra sign-in, headers or requests to Google. omp's prompts keep naming tools the omp way.
 
 ## Development
 

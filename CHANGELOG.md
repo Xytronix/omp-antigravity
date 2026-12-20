@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.24
+
+- New opt-in `OMP_ANTIGRAVITY_TOOL_NAMES=agy-mcp`: omp tools with an `agy` counterpart go out as with `agy`, and every other tool goes out as `mcp_workspace_<name>`, a tool of a local `workspace` MCP server the extension runs inside omp. Calls still run in omp with its approvals, cancellation and session history, and tools of MCP servers you configured keep their names. omp's prompts keep naming tools the omp way in this mode.
+- Unset and `agy` behave as before. The helper builds are unchanged.
+
 ## 0.1.23
 
 - The helper's handshake test ignores the encrypted-client-hello cipher suite, which Go picks at random per connection like agy does; 0.1.22's check failed on some runs. The helper builds are the same as 0.1.22's.
