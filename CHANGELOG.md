@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.23
+
+- The helper's handshake test ignores the encrypted-client-hello cipher suite, which Go picks at random per connection like agy does; 0.1.22's check failed on some runs. The helper builds are the same as 0.1.22's.
+
 ## 0.1.22
 
 - The helper is built with the Go release agy 1.6.1 is built with, so its TLS handshake matches agy 1.6.1's byte for byte again. agy 1.6.1 changed its handshake from 1.5.26 (an extra encrypted-client-hello extension, a different key share and group order); the previous helper still sent 1.5.26's.

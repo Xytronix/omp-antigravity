@@ -47,8 +47,8 @@ func readClientHello(t *testing.T, r io.Reader) []byte {
 }
 
 // normalizeClientHello zeroes what differs on every connection: the random,
-// the session id, the key share public keys and the GREASE ECH config id,
-// encapsulated key and payload.
+// the session id, the key share public keys and the GREASE ECH cipher suite,
+// config id, encapsulated key and payload, which Go picks at random.
 func normalizeClientHello(t *testing.T, msg []byte) []byte {
 	t.Helper()
 	out := bytes.Clone(msg)
@@ -70,10 +70,10 @@ func normalizeClientHello(t *testing.T, msg []byte) []byte {
 				q += 4 + n
 			}
 		}
-		if kind == 0xfe0d { // encrypted_client_hello: outer type, cipher suite, then the random parts
-			q := p + 9
-			clear(out[q : q+1])
-			q++
+		if kind == 0xfe0d { // encrypted_client_hello: outer type, then the random parts
+			q := p + 5
+			clear(out[q : q+5])
+			q += 5
 			for range 2 {
 				n := int(binary.BigEndian.Uint16(out[q:]))
 				clear(out[q+2 : q+2+n])
