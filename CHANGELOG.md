@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.26
+
+- New Gemini models that Google lists once per thinking level now show up as one model with the right effort levels as soon as your account gets them, without waiting for an extension update.
+- The log names, once per run, Gemini entries that could not be grouped this way and thinking levels the extension does not know.
+- The helper builds are unchanged.
+
 ## 0.1.25
 
 - Sign-in works as `agy` 1.6.1's own: Google redirects to Antigravity's page instead of a local port on 127.0.0.1, and you paste the authorization code shown there, or that page's full address, back into omp. The sign-in link has agy's endpoint, parameter order and scopes (`openid` included), and the code exchange goes out as agy sends it. The account email comes from the sign-in itself, so no separate userinfo request is made.

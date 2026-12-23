@@ -2,12 +2,14 @@
  * Account roster discovery: `fetchAvailableModels` on the
  * daily Cloud Code Assist host; each row's request constants (model enum,
  * fixed output cap, SKU thinking) are kept per account; effort-tier SKUs
- * collapse to logical ids through the reviewed table; a missing capability
- * flag reads as unknown and takes the bundled row's value.
+ * collapse to logical ids through the reviewed table, and Gemini SKUs it does
+ * not claim through families derived from the roster; a missing capability flag
+ * reads as unknown and takes the bundled row's value.
  */
 import type { Api, ModelSpec, ThinkingConfig } from "@oh-my-pi/pi-ai/types";
 import { collapseVariants } from "@oh-my-pi/pi-catalog/compat/collapse";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { logger } from "@oh-my-pi/pi-utils";
 import { type } from "@oh-my-pi/omptype";
 import { type AntigravityModelWireProfile, antigravityHeaders, ensureAntigravityVersion } from "../client-identity";
 import { ANTIGRAVITY_DAILY_ENDPOINT, PROVIDER_API, PROVIDER_ID } from "../constants";
@@ -19,6 +21,7 @@ import {
 	type AntigravityModelConfig,
 	COLLAPSE_TABLE,
 	EXCLUDED_MODEL_IDS,
+	type Family,
 	fallbackThinking,
 	familyForWireId,
 	IMAGE_MODEL_IDS,
@@ -45,6 +48,13 @@ const THINKING_LEVELS: Readonly<Record<number, AntigravityModelWireProfile["thin
 	3: "HIGH",
 	100: "xhigh",
 };
+/** Efforts a tier SKU can serve, lowest first. */
+const TIERS = ["low", "medium", "high", "xhigh"] as const;
+type Tier = (typeof TIERS)[number];
+/** A Gemini SKU serving one thinking level; `-tiered` twins repeat the plain SKU's display name. */
+const TIER_SKU = /^(gemini-.+?)(-tiered)?-(low|medium|high|xhigh)$/;
+/** The tier a SKU's display name ends in, e.g. `Gemini Helium (High)`. */
+const TIER_LABEL = /\s*\((?:low|medium|high|x-?high|extra[ -]high)\)\s*$/i;
 /** First-party ids that price google-antigravity ids, looked up in google / google-vertex / anthropic. */
 const PRICING_PEER_IDS: Readonly<Record<string, string>> = {
 	"gemini-3-pro": "gemini-3-pro-preview",
@@ -167,6 +177,83 @@ function peerCost(modelId: string): StaticModelRow["cost"] | undefined {
 	return undefined;
 }
 
+const contextWindowOf = (model: AntigravityDiscoveryApiModel): number =>
+	model.maxTokens && model.maxTokens > 0 ? model.maxTokens : DEFAULT_CONTEXT_WINDOW;
+const maxTokensOf = (model: AntigravityDiscoveryApiModel): number =>
+	model.maxOutputTokens && model.maxOutputTokens > 0 ? model.maxOutputTokens : DEFAULT_MAX_TOKENS;
+
+const warned = new Set<string>();
+
+/** Log `message` with the SKUs it concerns, once per process. */
+function warnOnce(message: string, skus: readonly string[]): void {
+	if (skus.length === 0 || warned.has(message)) return;
+	warned.add(message);
+	logger.warn(`omp-antigravity: ${message}: ${skus.join(", ")}`);
+}
+
+interface TierGroup {
+	first: AntigravityDiscoveryApiModel;
+	/** Every SKU advertises the level its suffix names, and all share one context window and output cap. */
+	consistent: boolean;
+	plain: Partial<Record<Tier, string>>;
+	tiered: Partial<Record<Tier, string>>;
+}
+
+/**
+ * Families of the listed Gemini tier SKUs the reviewed table does not claim, so
+ * a new model needs no table entry. A plain SKU serves its level ahead of its
+ * `-tiered` twin, which is then a member no effort routes to.
+ */
+function deriveTierFamilies(listed: ReadonlyMap<string, AntigravityDiscoveryApiModel>): Family[] {
+	const reviewedIds = new Set<string>();
+	const groups = new Map<string, TierGroup>();
+	for (const [id, model] of listed) {
+		const reviewed = familyForWireId(id);
+		if (reviewed) {
+			reviewedIds.add(reviewed.id);
+			continue;
+		}
+		const match = TIER_SKU.exec(id);
+		if (!match) continue;
+		const base = match[1]!;
+		const tier = match[3] as Tier;
+		let group = groups.get(base);
+		if (!group) {
+			group = { first: model, consistent: true, plain: {}, tiered: {} };
+			groups.set(base, group);
+		}
+		const level = model.thinkingLevel === undefined ? undefined : THINKING_LEVELS[model.thinkingLevel];
+		group.consistent &&=
+			level?.toLowerCase() === tier &&
+			contextWindowOf(model) === contextWindowOf(group.first) &&
+			maxTokensOf(model) === maxTokensOf(group.first);
+		// Ids are unique, so a lane holds at most one SKU per level.
+		group[match[2] ? "tiered" : "plain"][tier] = id;
+	}
+
+	const families: Family[] = [];
+	const ungrouped: string[] = [];
+	for (const [base, { consistent, plain, tiered }] of groups) {
+		const efforts = TIERS.filter(tier => plain[tier] ?? tiered[tier]);
+		if (!consistent || efforts.length < 2 || listed.has(base) || reviewedIds.has(base)) {
+			ungrouped.push(...Object.values(plain), ...Object.values(tiered));
+			continue;
+		}
+		const routing = { ...tiered, ...plain };
+		const routed = efforts.map(tier => routing[tier]!);
+		families.push({
+			id: base,
+			name: listed.get(routed[0]!)?.displayName?.replace(TIER_LABEL, "") || base,
+			// Lowest level first: the first member is the default SKU.
+			members: [...routed, ...Object.values(tiered).filter(id => !routed.includes(id))],
+			routing,
+			thinking: { mode: "google-level", efforts: efforts as unknown as ThinkingConfig["efforts"], requiresEffort: true },
+		});
+	}
+	warnOnce("Gemini tier SKUs listed one by one, they form no consistent family", ungrouped);
+	return families;
+}
+
 export interface DiscoveredRoster {
 	models: AntigravityModelConfig[];
 	routing: Record<string, ModelRouting>;
@@ -175,13 +262,23 @@ export interface DiscoveredRoster {
 
 /** Roster payload → registered rows, routing, and per-SKU wire profiles. */
 export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, endpoint: string): DiscoveredRoster {
-	const profiles: Record<string, AntigravityModelWireProfile> = {};
-	const specs: ModelSpec<Api>[] = [];
+	const listed = new Map<string, AntigravityDiscoveryApiModel>();
 	for (const [modelId, model] of Object.entries(payload.models ?? {})) {
 		if (Object.hasOwn(DISCOVERY_DENYLIST, modelId) || Object.hasOwn(EXCLUDED_MODEL_IDS, modelId)) continue;
 		// Rows the backend marks unavailable 404 on inference; agy hides them too, but offers `isInternal` rows.
 		if (model.disabled === true) continue;
-		const familyId = familyForWireId(modelId)?.id ?? modelId;
+		listed.set(modelId, model);
+	}
+	const derived = deriveTierFamilies(listed);
+	const profiles: Record<string, AntigravityModelWireProfile> = {};
+	const specs: ModelSpec<Api>[] = [];
+	const unknownLevels: string[] = [];
+	for (const [modelId, model] of listed) {
+		if (model.thinkingLevel !== undefined && THINKING_LEVELS[model.thinkingLevel] === undefined) {
+			unknownLevels.push(`${modelId} (${model.thinkingLevel})`);
+		}
+		const family = familyForWireId(modelId) ?? derived.find(candidate => candidate.members.includes(modelId));
+		const familyId = family?.id ?? modelId;
 		const reference = STATIC_BY_ID.get(familyId);
 		const supportsImages = model.supportsImages ?? reference?.input.includes("image") ?? false;
 		const profile = antigravityWireProfileOf(model);
@@ -195,12 +292,14 @@ export function buildDiscoveredRoster(payload: AntigravityDiscoveryApiResponse, 
 			reasoning: model.supportsThinking ?? reference?.reasoning ?? false,
 			input: supportsImages ? ["text", "image"] : ["text"],
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: model.maxTokens && model.maxTokens > 0 ? model.maxTokens : DEFAULT_CONTEXT_WINDOW,
-			maxTokens: model.maxOutputTokens && model.maxOutputTokens > 0 ? model.maxOutputTokens : DEFAULT_MAX_TOKENS,
+			contextWindow: contextWindowOf(model),
+			maxTokens: maxTokensOf(model),
 		} as ModelSpec<Api>);
 	}
-	// The reviewed table first, then the host's automatic `X`/`X-thinking` pairing.
-	const collapsed = collapseVariants(collapseVariants(specs, { table: COLLAPSE_TABLE }));
+	warnOnce("the roster advertises thinking levels this version does not know", unknownLevels);
+	// The reviewed table first, then the derived families, then the host's automatic `X`/`X-thinking` pairing.
+	const reviewed = collapseVariants(specs, { table: COLLAPSE_TABLE });
+	const collapsed = collapseVariants(collapseVariants(reviewed, { table: { families: derived } }));
 	const imageIds = new Set(payload.imageGenerationModelIds ?? []);
 	const routing: Record<string, ModelRouting> = {};
 	const models: AntigravityModelConfig[] = [];

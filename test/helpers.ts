@@ -11,7 +11,7 @@ import { PROVIDER_API, PROVIDER_ID } from "../src/constants";
 import { providerCooldowns } from "../src/cooldown";
 import { type GoogleClient, type GoogleRequestInit, setGoogleFetchForTesting } from "../src/google-http";
 import { helperAssetName } from "../src/helper-install";
-import { STATIC_ROWS } from "../src/models/catalog";
+import { type AntigravityModelConfig, STATIC_ROWS, type StaticModelRow } from "../src/models/catalog";
 
 export const BARE_429_BODY = JSON.stringify({
 	error: { code: 429, message: "Resource has been exhausted (e.g. check quota).", status: "RESOURCE_EXHAUSTED" },
@@ -60,6 +60,10 @@ export function clearCooldown(dir: string): void {
 export function antigravityModel(id: string): Model<Api> {
 	const row = STATIC_ROWS.find(candidate => candidate.id === id);
 	if (!row) throw new Error(`no static row ${id}`);
+	return hostModel(row);
+}
+
+export function hostModel(row: StaticModelRow | AntigravityModelConfig): Model<Api> {
 	return buildModel({
 		id: row.id,
 		name: row.name,

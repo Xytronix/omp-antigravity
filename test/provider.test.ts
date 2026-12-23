@@ -4,6 +4,7 @@ import { PROVIDER_API, PROVIDER_ID } from "../src/constants";
 import { ProviderCooldowns } from "../src/cooldown";
 import { parseAntigravityCredentials } from "../src/credentials";
 import { buildDiscoveredRoster, fetchAntigravityModels, parseAntigravityDiscoveryResponse } from "../src/models/discovery";
+import { resetWireStateForTest } from "../src/models/wire-state";
 import { setGoogleFetchForTesting } from "../src/google-http";
 import { hostBelowFloor, missingHostExports } from "../src/host-compat";
 import { buildImageRequest } from "../src/images";
@@ -18,6 +19,7 @@ import {
 	clearCooldown,
 	context,
 	expectCapturedHeaders,
+	hostModel,
 	OK_CHUNK,
 	recordGoogleRequests,
 	sseResponse,
@@ -608,6 +610,58 @@ describe("discovery", () => {
 		expect(lite.reasoning).toBe(true);
 		const image = roster.models.find(model => model.id === "gemini-3-pro-image")!;
 		expect(image).toMatchObject({ kind: "image", api: "google-generative-ai" });
+	});
+
+	const kestrel = (displayName: string, thinkingLevel: number | undefined, model: string) => ({
+		displayName: `Gemini Kestrel (${displayName})`,
+		thinkingLevel,
+		model,
+		supportsThinking: true,
+		maxTokens: 1048576,
+		maxOutputTokens: 262144,
+	});
+
+	it("lists an unknown Gemini family as one model whose efforts still reach their own SKUs after a restart", async () => {
+		const models = {
+			"gemini-kestrel-tiered-xhigh": kestrel("XHigh", 100, "TIERED_XHIGH"),
+			"gemini-kestrel-tiered-high": kestrel("High", 3, "TIERED_HIGH"),
+			"gemini-kestrel-high": kestrel("High", 3, "HIGH"),
+			"gemini-kestrel-medium": kestrel("Medium", 2, "MEDIUM"),
+			"gemini-kestrel-low": kestrel("Low", 1, "LOW"),
+		};
+		recordGoogleRequests(() => Response.json({ models }));
+		const rows = await fetchAntigravityModels(apiKey());
+		expect(rows.map(row => [row.id, row.name])).toEqual([["gemini-kestrel", "Gemini Kestrel"]]);
+
+		// The next process has the host's cached row and the state file, and runs no discovery.
+		resetWireStateForTest();
+		const model = hostModel(JSON.parse(JSON.stringify(rows[0])));
+		expect(model.thinking).toMatchObject({ mode: "google-level", efforts: ["low", "medium", "high", "xhigh"], requiresEffort: true });
+		const { calls } = recordGoogleRequests(() => sseResponse([OK_CHUNK]));
+		for (const reasoning of ["low", "medium", "high", "xhigh", undefined]) {
+			await streamSimpleAntigravity(model, context, { apiKey: apiKey(), reasoning: reasoning as never }).result();
+		}
+		const sent = calls.map(call => call.body as Record<string, any>);
+		expect(sent.map(body => [body.model, body.request.labels.model_enum, body.request.generationConfig.thinkingConfig.thinkingLevel])).toEqual([
+			["gemini-kestrel-low", "LOW", "LOW"],
+			["gemini-kestrel-medium", "MEDIUM", "MEDIUM"],
+			["gemini-kestrel-high", "HIGH", "HIGH"],
+			["gemini-kestrel-tiered-xhigh", "TIERED_XHIGH", "xhigh"],
+			["gemini-kestrel-low", "LOW", "LOW"],
+		]);
+	});
+
+	it.each([
+		["a suffix that is not the advertised level", { "gemini-kestrel-high": kestrel("High", 2, "HIGH") }],
+		["a missing level", { "gemini-kestrel-high": kestrel("High", undefined, "HIGH") }],
+		["a live bare id", { "gemini-kestrel-high": kestrel("High", 3, "HIGH"), "gemini-kestrel": { displayName: "Gemini Kestrel" } }],
+		["a different output cap", { "gemini-kestrel-high": { ...kestrel("High", 3, "HIGH"), maxOutputTokens: 65536 } }],
+		["a different context window", { "gemini-kestrel-high": { ...kestrel("High", 3, "HIGH"), maxTokens: 200000 } }],
+		["a single level", { "gemini-kestrel-tiered-low": kestrel("Low", 1, "TIERED_LOW") }],
+	])("keeps Gemini tier SKUs apart on %s", (_reason, others) => {
+		const models = { "gemini-kestrel-low": kestrel("Low", 1, "LOW"), ...others };
+		const roster = buildDiscoveredRoster({ models }, "https://daily-cloudcode-pa.googleapis.com");
+		expect(roster.models.map(model => model.id).sort()).toEqual(Object.keys(models).sort());
 	});
 
 	it("asks for the roster with the project alone, naming no tier, as agy does", async () => {

@@ -1494,7 +1494,8 @@ export function buildRequest(
 		// on Gemini and Claude alike (captured).
 	}
 
-	const wireModelId = options.requestModelId ?? routingFor(model.id)?.requestModelId ?? model.id;
+	const routing = routingFor(model.id);
+	const wireModelId = options.requestModelId ?? routing?.requestModelId ?? model.id;
 
 	// The native client sends each SKU's own constants from the account's
 	// roster: a fixed output cap independent of the thinking budget
@@ -1513,7 +1514,7 @@ export function buildRequest(
 		profile &&
 		thinkingConfig &&
 		options.thinking?.enabled &&
-		isTierVariantWireId(wireModelId)
+		isTierVariantWireId(wireModelId, routing?.effortRouting)
 	) {
 		// A tier SKU fixes its own thinking strength; the effort only chose
 		// the SKU. Send it the way the SKU advertises: a level when it has

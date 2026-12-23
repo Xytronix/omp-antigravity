@@ -74,7 +74,7 @@ export const COLLAPSE_TABLE: VariantCollapseTable = (() => {
 	};
 })();
 
-type Family = VariantCollapseTable["families"][number];
+export type Family = VariantCollapseTable["families"][number];
 
 function templateFamilyFor(id: string): Family | undefined {
 	for (const template of COLLAPSE_TABLE.templates ?? []) {
@@ -96,16 +96,18 @@ export function familyForWireId(id: string): Family | undefined {
 /**
  * Whether `wireModelId` is a tier SKU of a family that routes different efforts
  * to distinct sibling SKUs: the SKU, not the effort, fixes its thinking
- * strength.
+ * strength. `discovered` is the effort routing kept for the model, which
+ * decides for a family discovery derived from the roster.
  */
-export function isTierVariantWireId(wireModelId: string): boolean {
-	const family = familyForWireId(wireModelId.trim());
-	if (!family) return false;
+export function isTierVariantWireId(wireModelId: string, discovered?: Partial<Record<EffortKey, string>>): boolean {
+	const wireId = wireModelId.trim();
+	const routing = familyForWireId(wireId)?.routing ?? discovered;
+	if (!routing) return false;
 	const tiers = new Set<string>();
-	for (const [key, target] of Object.entries(family.routing)) {
+	for (const [key, target] of Object.entries(routing)) {
 		if (key !== "off" && target !== undefined) tiers.add(target);
 	}
-	return tiers.size > 1 && tiers.has(wireModelId.trim());
+	return tiers.size > 1 && tiers.has(wireId);
 }
 
 /** Wire facts resolved per model from its class, family, and revision. */
