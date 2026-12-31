@@ -151,7 +151,7 @@ describe("session refresh", () => {
 		const handlers = new Map<string, Handler>();
 		let streamSimple: StreamSimple | undefined;
 		registerAntigravityProvider({
-			logger: { warn() {} },
+			logger: { warn() {}, info() {} },
 			on: (event: string, handler: Handler) => handlers.set(event, handler),
 			registerProvider: (name: string, config: Parameters<ExtensionAPI["registerProvider"]>[1]) => {
 				streamSimple = config.streamSimple as StreamSimple;
