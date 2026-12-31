@@ -40,7 +40,7 @@ function thinkingHeadroom(model: Model<Api>, effort: StandardEffort, custom?: Si
 }
 
 /** The host model with the routing the extension keeps (`requestModelId`, effort routing). */
-function withRouting(model: Model<Api>): Model<Api> {
+export function withRouting(model: Model<Api>): Model<Api> {
 	const routing = routingFor(model.id);
 	if (!routing) return model;
 	return {

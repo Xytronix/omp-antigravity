@@ -2,7 +2,6 @@
  * Usage provider:
  * `retrieveUserQuotaSummary`, the endpoint Antigravity's own quota UI uses,
  * with the legacy per-model `fetchAvailableModels` quota parser as fallback.
- * omp offers no extension hook for credential ranking by these counters.
  */
 import type {
 	UsageAmount,
@@ -15,14 +14,13 @@ import type {
 	UsageWindow,
 } from "@oh-my-pi/pi-ai";
 import { antigravityHeaders, ensureAntigravityVersion } from "./client-identity";
-import { PROVIDER_ID } from "./constants";
+import { DAY_MS, endpointFor, PROVIDER_ID, QUOTA_SUMMARY_SOURCE } from "./constants";
 import { providerCooldowns } from "./cooldown";
 import { isUnattributedAntigravity429 } from "./errors";
 import { googleFetch } from "./google-http";
 import { buildAntigravityFetchModelsBody } from "./models/discovery";
 
 const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
 const WEEK_MS = 7 * DAY_MS;
 
 function parseIsoTimestamp(value: string | undefined): number | undefined {
@@ -97,11 +95,8 @@ interface AntigravityEndpointResult {
 	endpoint: string;
 }
 
-const DEFAULT_ENDPOINT = "https://daily-cloudcode-pa.googleapis.com";
 const FETCH_AVAILABLE_MODELS_PATH = "/v1internal:fetchAvailableModels";
 const RETRIEVE_USER_QUOTA_SUMMARY_PATH = "/v1internal:retrieveUserQuotaSummary";
-/** `UsageReport.metadata.quotaSource` of reports built from `retrieveUserQuotaSummary`. */
-const QUOTA_SUMMARY_SOURCE = "quota-summary";
 
 interface AntigravityWindowDescriptor {
 	id: string;
@@ -498,7 +493,7 @@ export async function fetchAntigravityUsage(
 	if (!accessToken) return null;
 
 	// The daily host, as agy uses; an explicitly configured base URL replaces it.
-	const endpoint = params.baseUrl?.replace(/\/+$/, "") || DEFAULT_ENDPOINT;
+	const endpoint = endpointFor(params.baseUrl);
 	const endpointRequest = {
 		endpoint,
 		accessToken,

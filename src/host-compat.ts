@@ -15,9 +15,9 @@ import * as aiError from "@oh-my-pi/pi-ai/error";
 import * as callbackServer from "@oh-my-pi/pi-ai/oauth/callback-server";
 import * as anthropicImages from "@oh-my-pi/pi-ai/providers/anthropic-images";
 import * as googleShared from "@oh-my-pi/pi-ai/providers/google-shared";
-import * as inferenceHeaders from "@oh-my-pi/pi-ai/providers/inference-headers";
 import * as transformMessages from "@oh-my-pi/pi-ai/providers/transform-messages";
 import * as providerRegistry from "@oh-my-pi/pi-ai/registry";
+import * as transcription from "@oh-my-pi/pi-ai/transcription";
 import * as abort from "@oh-my-pi/pi-ai/utils/abort";
 import * as eventStream from "@oh-my-pi/pi-ai/utils/event-stream";
 import * as idleIterator from "@oh-my-pi/pi-ai/utils/idle-iterator";
@@ -31,11 +31,16 @@ import * as schemaStamps from "@oh-my-pi/pi-ai/utils/schema/stamps";
 import * as schemaTypes from "@oh-my-pi/pi-ai/utils/schema/types";
 import * as schemaWire from "@oh-my-pi/pi-ai/utils/schema/wire";
 import * as sseDebug from "@oh-my-pi/pi-ai/utils/sse-debug";
+import * as catalogBuild from "@oh-my-pi/pi-catalog/build";
 import * as collapse from "@oh-my-pi/pi-catalog/compat/collapse";
 import * as revision from "@oh-my-pi/pi-catalog/compat/revision";
 import * as taxonomy from "@oh-my-pi/pi-catalog/compat/taxonomy";
 import * as catalogModels from "@oh-my-pi/pi-catalog/models";
 import * as modelThinking from "@oh-my-pi/pi-catalog/model-thinking";
+import * as modelRegistry from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import * as searchUtils from "@oh-my-pi/pi-coding-agent/web/search/providers/utils";
+import * as searchQuery from "@oh-my-pi/pi-coding-agent/web/search/query";
+import * as searchTypes from "@oh-my-pi/pi-coding-agent/web/search/types";
 import * as piUtils from "@oh-my-pi/pi-utils";
 import { MIN_OMP_VERSION } from "./constants";
 import { hostRoot } from "./host-root";
@@ -61,6 +66,7 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 			"classify",
 			"finalize",
 			"is",
+			"isModelScopedLimit",
 			"isTransientStatus",
 			"markModelScopedLimit",
 			"retriable",
@@ -91,9 +97,9 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 			"startTextOrThinkingBlock",
 		],
 	],
-	["@oh-my-pi/pi-ai/providers/inference-headers", inferenceHeaders, ["applyInferenceHeaders"]],
 	["@oh-my-pi/pi-ai/providers/transform-messages", transformMessages, ["redactSensitiveCredentials"]],
 	["@oh-my-pi/pi-ai/registry", providerRegistry, ["getProviderDefinition"]],
+	["@oh-my-pi/pi-ai/transcription", transcription, ["TranscriptionApiError"]],
 	["@oh-my-pi/pi-ai/utils/abort", abort, ["raceWithSignal"]],
 	["@oh-my-pi/pi-ai/utils/event-stream", eventStream, ["AssistantMessageEventStream"]],
 	["@oh-my-pi/pi-ai/utils/idle-iterator", idleIterator, ["armPreResponseTimeout", "getStreamFirstEventTimeoutMs", "iterateWithIdleTimeout"]],
@@ -107,6 +113,7 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 	["@oh-my-pi/pi-ai/utils/schema/types", schemaTypes, ["isJsonObject", "isJsonObjectEmpty"]],
 	["@oh-my-pi/pi-ai/utils/schema/wire", schemaWire, ["toolWireSchema"]],
 	["@oh-my-pi/pi-ai/utils/sse-debug", sseDebug, ["rawSseEvent"]],
+	["@oh-my-pi/pi-catalog/build", catalogBuild, ["buildModel"]],
 	["@oh-my-pi/pi-catalog/compat/collapse", collapse, ["collapseVariants"]],
 	["@oh-my-pi/pi-catalog/compat/revision", revision, ["compareRevision", "parseRevision", "revisionSatisfies"]],
 	["@oh-my-pi/pi-catalog/compat/taxonomy", taxonomy, ["classifyModel"]],
@@ -116,10 +123,18 @@ export const HOST_REQUIREMENTS: readonly HostRequirement[] = [
 		modelThinking,
 		["GOOGLE_THINKING_BUDGETS", "defaultSupportedEffort", "mapEffortToGoogleThinkingLevel", "requireSupportedEffort", "resolveWireModelId"],
 	],
+	["@oh-my-pi/pi-coding-agent/config/model-registry", modelRegistry, ["ModelRegistry"]],
+	[
+		"@oh-my-pi/pi-coding-agent/web/search/providers/utils",
+		searchUtils,
+		["classifyProviderHttpError", "searchReasoningEffort", "withHardTimeout"],
+	],
+	["@oh-my-pi/pi-coding-agent/web/search/query", searchQuery, ["GOOGLE_QUERY_SYNTAX", "formatQuery", "parseSearchQuery"]],
+	["@oh-my-pi/pi-coding-agent/web/search/types", searchTypes, ["SearchProviderError"]],
 	[
 		"@oh-my-pi/pi-utils",
 		piUtils,
-		["extractHttpStatusFromError", "extractRetryHint", "fetchWithRetry", "getAgentDir", "logger", "readSseJson"],
+		["extractHttpStatusFromError", "extractRetryHint", "fetchWithRetry", "getAgentDir", "logger", "readSseJson", "readSseJsonOrText"],
 	],
 ];
 

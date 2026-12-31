@@ -30,7 +30,6 @@ import {
 	pushToolCallEvents,
 	retainThoughtSignature,
 } from "@oh-my-pi/pi-ai/providers/google-shared";
-import { applyInferenceHeaders } from "@oh-my-pi/pi-ai/providers/inference-headers";
 import { redactSensitiveCredentials } from "@oh-my-pi/pi-ai/providers/transform-messages";
 import type {
 	Api,
@@ -704,11 +703,6 @@ export const streamAntigravity = (
 			if (options?.headers) {
 				for (const name in options.headers) setHeader(requestHeaders, name, options.headers[name]);
 			}
-			applyInferenceHeaders(requestHeaders, {
-				provider: model.provider,
-				protocol: "google",
-				sessionId: options?.sessionId,
-			});
 			const requestBodyJson = JSON.stringify(requestBody);
 			rawRequestDump = {
 				provider: model.provider,

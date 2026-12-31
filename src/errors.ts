@@ -17,6 +17,7 @@
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { extractRetryHint } from "@oh-my-pi/pi-utils";
 import { PROVIDER_ID } from "./constants";
+import { hostRanksAccounts } from "./ranking";
 
 /** Leads the message of every unattributed refusal; also the marker {@link isUnattributedRejection} reads. */
 export const UNATTRIBUTED_REJECTION_PREFIX =
@@ -117,10 +118,10 @@ export function terminalRefusalError(message: string): AIError.ProviderResponseE
  * bare body's quota wording would make the host rotate it); every other
  * status keeps the host's `GoogleApiError` with status and headers, so real
  * quota limits, auth failures, and transient errors behave as they do for any
- * provider. A real quota 429 is marked model-scoped
+ * provider. On a host that does not rank accounts by Antigravity's per-family
+ * quota counters (`ranking.ts`), a real quota 429 is marked model-scoped
  * (`markModelScopedLimit`): the host then blocks only that model on the
- * account instead of the whole account, the closest omp equivalent of
- * Antigravity's per-family quota counters.
+ * account instead of the whole account, the closest equivalent there.
  */
 export function cloudCodeAssistError(
 	provider: string,
@@ -135,5 +136,10 @@ export function cloudCodeAssistError(
 		return terminalRefusalError(`${UNATTRIBUTED_REJECTION_PREFIX}.${note ? ` ${note}` : ""}`);
 	}
 	const error = new AIError.GoogleApiError(message, status, headers ? { headers } : undefined);
-	return provider === PROVIDER_ID && status === 429 ? AIError.markModelScopedLimit(error) : error;
+	return provider === PROVIDER_ID ? scopeQuotaError(error, status) : error;
+}
+
+/** Marks a quota 429 model-scoped where the host does not know this provider's counters. */
+export function scopeQuotaError<E extends Error>(error: E, status: number): E {
+	return status === 429 && !hostRanksAccounts() ? AIError.markModelScopedLimit(error) : error;
 }

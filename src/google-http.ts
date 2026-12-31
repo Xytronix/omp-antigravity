@@ -272,8 +272,18 @@ export class HelperProcess {
 
 let shared: Promise<HelperProcess> | undefined;
 
+/**
+ * The helper's environment: this process's, with the proxy omp routes this provider through
+ * (`PI_PROXY_GOOGLE_ANTIGRAVITY`, else `PI_PROXY`) as the proxy Go reads, so `NO_PROXY` still applies.
+ */
+export function googleHelperEnv(env: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+	const proxy = env.PI_PROXY_GOOGLE_ANTIGRAVITY || env.PI_PROXY;
+	if (!proxy) return env;
+	return { ...env, https_proxy: undefined, http_proxy: undefined, HTTPS_PROXY: proxy, HTTP_PROXY: proxy };
+}
+
 async function startHelper(): Promise<HelperProcess> {
-	const helper = new HelperProcess(await resolveHelperPath());
+	const helper = new HelperProcess(await resolveHelperPath(), googleHelperEnv());
 	await helper.ready;
 	return helper;
 }

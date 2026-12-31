@@ -49,9 +49,13 @@ export const REGISTERED_ROWS = STATIC_ROWS.filter(row => !row.paidPlan);
 
 /** Model rows `registerProvider` accepts, plus the catalog fields custom models also carry at runtime. */
 export type AntigravityModelConfig = ProviderModelConfig & {
+	baseUrl?: string;
 	imageCountBudget?: number;
 	promptCache?: { short?: number };
 	supportsTools?: boolean;
+	/** Built-in api whose request format the model takes; an omp without the field ignores it, as the next one. */
+	wireApi?: Api;
+	isProviderDefault?: boolean;
 };
 
 interface SerializedPattern {
@@ -205,6 +209,9 @@ export const IMAGE_MODEL_IDS: Readonly<Record<string, true>> = {
 	"gemini-nano-banana-3": true,
 };
 
+/** The model omp starts a new session on when it picks this provider itself. */
+const DEFAULT_MODEL_ID = "gemini-3.1-pro";
+
 /** Register-time shape of a row: image SKUs ride the Gemini image api (its kind), chat rows the extension api. */
 export function toModelConfig(row: StaticModelRow): AntigravityModelConfig {
 	const traits = modelTraits(row.id);
@@ -212,7 +219,9 @@ export function toModelConfig(row: StaticModelRow): AntigravityModelConfig {
 	return {
 		id: row.id,
 		name: row.name,
-		...(image ? { api: "google-generative-ai" as Api, kind: "image" as Model["kind"] } : {}),
+		// omp sizes, counts and attaches media for a chat row as for Gemini's own api, whose request parts this one shares.
+		...(image ? { api: "google-generative-ai" as Api, kind: "image" as Model["kind"] } : { wireApi: "google-generative-ai" as Api }),
+		...(row.id === DEFAULT_MODEL_ID ? { isProviderDefault: true } : {}),
 		reasoning: row.reasoning,
 		...(row.thinking ? { thinking: row.thinking } : {}),
 		input: row.input,

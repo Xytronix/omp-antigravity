@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.27
+
+- On omp 19.8.12 or newer, the web search tool can search with Google through the account: sessions on any of its models use it, and `modelRoles.web` can name one.
+- Speech to text with `gemini-3-flash-transcribe` and `gemini-2.5-flash-transcribe`, for dictation and omp's transcription route. Needs an omp that hands extensions the audio; on others the models are not listed. Where omp's media tool does not hand over the audio, it fails with these models and sends nothing.
+- With several accounts signed in, each request goes to the account with the most allowance left for its model family, and a spent family pauses only that family on that account. Needs an omp that lets extensions rank accounts.
+- `PI_PROXY_GOOGLE_ANTIGRAVITY` and `PI_PROXY` route this provider's requests, as they do for omp's own providers.
+- A session on any of the account's models finds its image model, and omp may pass on image links instead of the image data where an omp supports that.
+- Chat requests carry agy's headers only, whatever headers the running omp adds to requests of other providers.
+- The log names once what the running omp is too old for.
+- The helper builds are unchanged.
+
 ## 0.1.26
 
 - New Gemini models that Google lists once per thinking level now show up as one model with the right effort levels as soon as your account gets them, without waiting for an extension update.

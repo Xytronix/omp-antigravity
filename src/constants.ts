@@ -25,3 +25,20 @@ export const BAN_RISK_NOTICE = `omp-antigravity is EXPERIMENTAL and LIKELY TO GE
 
 /** The one Cloud Code Assist host: agy sends all of its traffic here. */
 export const ANTIGRAVITY_DAILY_ENDPOINT = "https://daily-cloudcode-pa.googleapis.com";
+
+/**
+ * Address of the speech-to-text rows. omp's media tool runs its OpenAI transport on them instead of the extension's
+ * `transcribe`; no `fetch` accepts this scheme, so that transport cannot send the audio and the Google token.
+ */
+export const TRANSCRIPTION_BASE_URL = "omp-antigravity://transcribe";
+
+/** The Cloud Code Assist host behind a model's base URL: an explicitly configured one, else the daily host. */
+export function endpointFor(baseUrl: string | undefined): string {
+	const configured = baseUrl?.trim().replace(/\/+$/, "");
+	return configured && configured !== TRANSCRIPTION_BASE_URL ? configured : ANTIGRAVITY_DAILY_ENDPOINT;
+}
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** `UsageReport.metadata.quotaSource` of reports built from `retrieveUserQuotaSummary`. */
+export const QUOTA_SUMMARY_SOURCE = "quota-summary";

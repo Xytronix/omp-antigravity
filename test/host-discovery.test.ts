@@ -105,7 +105,7 @@ describe("host catalog refresh", () => {
 		const rosters: string[][] = [];
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 		registerAntigravityProvider({
-			logger: { warn() {} },
+			logger: { warn() {}, info() {} },
 			on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => {
 				handlers.set(event, handler);
 			},
@@ -302,7 +302,7 @@ describe("account roster across idle time and subagents", () => {
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 		let oauth: { login(callbacks: unknown): Promise<Record<string, unknown>> } | undefined;
 		registerAntigravityProvider({
-			logger: { warn() {} },
+			logger: { warn() {}, info() {} },
 			on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
 			registerProvider: (name: string, config: Parameters<ExtensionAPI["registerProvider"]>[1]) => {
 				oauth = config.oauth as typeof oauth;
